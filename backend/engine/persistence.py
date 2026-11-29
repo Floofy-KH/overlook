@@ -11,21 +11,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
 
 from .models import (
+    EventType,
     GameEvent,
     GameState,
     SessionId,
-    EventId,
-    TraceId,
-    RoundStartEvent,
-    SessionStartEvent,
-    EventType,
 )
-from .models.ids import new_event_id, new_trace_id
 from .models.state import WorldTruth
-
 
 # Default snapshot interval (configurable)
 DEFAULT_SNAPSHOT_INTERVAL = 10
@@ -43,7 +36,7 @@ class EventStoreConfig:
 class EventStore:
     """
     SQLite-backed event store with WAL mode and snapshot support.
-    
+
     Tables:
     - event_log: event_id, session_id, trace_id, round_number, event_type, payload_json, created_at
     - snapshots: session_id, round_number, state_json, created_at
@@ -60,7 +53,7 @@ class EventStore:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA foreign_keys=ON")
-            
+
             # Event log table
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS event_log (
@@ -81,7 +74,7 @@ class EventStore:
                 CREATE INDEX IF NOT EXISTS idx_event_log_session_trace
                 ON event_log(session_id, trace_id)
             """)
-            
+
             # Snapshots table
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS snapshots (
@@ -121,7 +114,9 @@ class EventStore:
                     event.round_number,
                     event.event_type.value,
                     event.model_dump_json(),
-                    event.timestamp.isoformat() if event.timestamp else datetime.now(UTC).isoformat(),
+                    event.timestamp.isoformat()
+                    if event.timestamp
+                    else datetime.now(UTC).isoformat(),
                 ),
             )
 
@@ -227,17 +222,18 @@ class EventStore:
     def replay_session(self, session_id: SessionId) -> GameState:
         """
         Full replay: load latest snapshot + subsequent events.
-        
+
         This is the primary method for restoring a session.
         """
         snapshot = self.load_latest_snapshot(session_id)
-        
+
         if snapshot:
             state, snapshot_round = snapshot
             # Load events after snapshot
             events = self.load_events(session_id, since_round=snapshot_round + 1)
             if events:
                 from .events import fold_events
+
                 state = fold_events(tuple(events), state)
             return state
         else:
@@ -245,8 +241,11 @@ class EventStore:
             events = self.load_all_events(session_id)
             if events:
                 # Use session_id from first event if available
-                first_event_session_id = events[0].session_id if events[0].session_id else session_id
+                first_event_session_id = (
+                    events[0].session_id if events[0].session_id else session_id
+                )
                 from .events import fold_events
+
                 # Create minimal initial state with correct session_id for fold_events
                 initial_state = GameState(
                     session_id=first_event_session_id,
@@ -273,10 +272,10 @@ class EventStore:
         """Deserialize event from JSON payload."""
         data = json.loads(payload_json)
         event_type = EventType(data.pop("event_type"))
-        
+
         # Import create_event here to avoid circular import
         from .models.events import create_event
-        
+
         return create_event(event_type, **data)
 
     def delete_session(self, session_id: SessionId) -> None:

@@ -6,22 +6,21 @@ Uses the engine's EventStore for event sourcing.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from ..engine.models import (
-    GameState,
-    SessionId,
-    PlayerId,
     CharacterId,
+    GameState,
+    PlayerId,
+    SessionId,
 )
-from ..engine.models.ids import new_session_id, new_player_id
-from ..engine.persistence import EventStore, create_event_store, EventStoreConfig
+from ..engine.models.ids import new_player_id, new_session_id
+from ..engine.persistence import EventStore, EventStoreConfig, create_event_store
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +46,7 @@ class PlayerSessionInfo:
 
     player_id: PlayerId
     session_id: SessionId
-    character_id: Optional[CharacterId]
+    character_id: CharacterId | None
     joined_at: datetime
     is_connected: bool
     is_keeper: bool = False  # True for the Keeper/GM
@@ -59,8 +58,8 @@ class SessionStoreConfig:
     def __init__(
         self,
         db_path: Path | str,
-        event_store: Optional[EventStore] = None,
-        event_store_config: Optional[EventStoreConfig] = None,
+        event_store: EventStore | None = None,
+        event_store_config: EventStoreConfig | None = None,
     ):
         self.db_path = Path(db_path)
         self.event_store = event_store
@@ -70,14 +69,14 @@ class SessionStoreConfig:
 class SessionStore:
     """
     Session-level persistence: CRUD, player mapping, metadata.
-    
+
     Delegates event sourcing to EventStore.
     """
 
     def __init__(self, config: SessionStoreConfig):
         self.config = config
         self._init_db()
-        
+
         # Initialize EventStore if not provided
         if self.config.event_store is None:
             if self.config.event_store_config is None:
@@ -94,7 +93,7 @@ class SessionStore:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
-            
+
             # Sessions table
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -110,7 +109,7 @@ class SessionStore:
                     status TEXT NOT NULL DEFAULT 'waiting'
                 )
             """)
-            
+
             # Players table
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS session_players (
@@ -123,7 +122,7 @@ class SessionStore:
                     FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
                 )
             """)
-            
+
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_session_players_session
                 ON session_players(session_id)
@@ -152,12 +151,12 @@ class SessionStore:
         scenario_id: str,
         name: str,
         max_players: int = 4,
-        session_id: Optional[SessionId] = None,
+        session_id: SessionId | None = None,
     ) -> SessionMetadata:
         """Create a new game session."""
         sid = session_id or new_session_id()
         now = datetime.now(UTC)
-        
+
         with self._connect() as conn:
             conn.execute(
                 """
@@ -166,7 +165,7 @@ class SessionStore:
                 """,
                 (str(sid), scenario_id, name, now.isoformat(), now.isoformat(), max_players),
             )
-        
+
         return SessionMetadata(
             session_id=sid,
             scenario_id=scenario_id,
@@ -181,7 +180,7 @@ class SessionStore:
             status="waiting",
         )
 
-    def get_session(self, session_id: SessionId) -> Optional[SessionMetadata]:
+    def get_session(self, session_id: SessionId) -> SessionMetadata | None:
         """Get session metadata by ID."""
         with self._connect() as conn:
             cursor = conn.execute(
@@ -197,25 +196,30 @@ class SessionStore:
         self,
         session_id: SessionId,
         **kwargs: Any,
-    ) -> Optional[SessionMetadata]:
+    ) -> SessionMetadata | None:
         """Update session metadata."""
         allowed_fields = {
-            "name", "is_active", "current_round", "current_night", "status", "scenario_id"
+            "name",
+            "is_active",
+            "current_round",
+            "current_night",
+            "status",
+            "scenario_id",
         }
         updates = {k: v for k, v in kwargs.items() if k in allowed_fields}
         if not updates:
             return self.get_session(session_id)
-        
+
         updates["updated_at"] = datetime.now(UTC).isoformat()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [str(session_id)]
-        
+
         with self._connect() as conn:
             conn.execute(
                 f"UPDATE sessions SET {set_clause} WHERE session_id = ?",
                 values,
             )
-        
+
         return self.get_session(session_id)
 
     def delete_session(self, session_id: SessionId) -> bool:
@@ -226,15 +230,15 @@ class SessionStore:
                 (str(session_id),),
             )
             deleted = cursor.rowcount > 0
-        
+
         if deleted and self.config.event_store:
             self.config.event_store.delete_session(session_id)
-        
+
         return deleted
 
     def list_sessions(
         self,
-        status: Optional[str] = None,
+        status: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[SessionMetadata]:
@@ -259,23 +263,29 @@ class SessionStore:
     def add_player(
         self,
         session_id: SessionId,
-        player_id: Optional[PlayerId] = None,
-        character_id: Optional[CharacterId] = None,
+        player_id: PlayerId | None = None,
+        character_id: CharacterId | None = None,
         is_keeper: bool = False,
     ) -> PlayerSessionInfo:
         """Add a player to a session."""
         pid = player_id or new_player_id()
         now = datetime.now(UTC)
-        
+
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO session_players (player_id, session_id, character_id, joined_at, is_keeper)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (str(pid), str(session_id), str(character_id) if character_id else None, now.isoformat(), int(is_keeper)),
+                (
+                    str(pid),
+                    str(session_id),
+                    str(character_id) if character_id else None,
+                    now.isoformat(),
+                    int(is_keeper),
+                ),
             )
-        
+
         return PlayerSessionInfo(
             player_id=pid,
             session_id=session_id,
@@ -317,7 +327,7 @@ class SessionStore:
             )
             return cursor.rowcount > 0
 
-    def get_player(self, session_id: SessionId, player_id: PlayerId) -> Optional[PlayerSessionInfo]:
+    def get_player(self, session_id: SessionId, player_id: PlayerId) -> PlayerSessionInfo | None:
         """Get player info."""
         with self._connect() as conn:
             cursor = conn.execute(
@@ -338,7 +348,9 @@ class SessionStore:
             )
             return [self._row_to_player(row) for row in cursor.fetchall()]
 
-    def get_player_by_character(self, session_id: SessionId, character_id: CharacterId) -> Optional[PlayerSessionInfo]:
+    def get_player_by_character(
+        self, session_id: SessionId, character_id: CharacterId
+    ) -> PlayerSessionInfo | None:
         """Find player by character ID."""
         with self._connect() as conn:
             cursor = conn.execute(
@@ -362,7 +374,9 @@ class SessionStore:
                 for row in cursor.fetchall()
             }
 
-    def set_player_connected(self, session_id: SessionId, player_id: PlayerId, connected: bool) -> bool:
+    def set_player_connected(
+        self, session_id: SessionId, player_id: PlayerId, connected: bool
+    ) -> bool:
         """Update player connection status."""
         with self._connect() as conn:
             cursor = conn.execute(
@@ -393,7 +407,7 @@ class SessionStore:
                 status="active" if state.is_active else "completed",
             )
 
-    def load_game_state(self, session_id: SessionId) -> Optional[GameState]:
+    def load_game_state(self, session_id: SessionId) -> GameState | None:
         """Load game state via EventStore (replay)."""
         if self.config.event_store:
             return self.config.event_store.replay_session(session_id)
@@ -443,8 +457,8 @@ class SessionStore:
 
 def create_session_store(
     db_path: Path | str,
-    event_store: Optional[EventStore] = None,
-    event_store_config: Optional[EventStoreConfig] = None,
+    event_store: EventStore | None = None,
+    event_store_config: EventStoreConfig | None = None,
 ) -> SessionStore:
     """Factory function to create SessionStore."""
     return SessionStore(

@@ -6,13 +6,11 @@ State = fold(events). Replay must be deterministic.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Annotated, Any, Literal, Optional, Union
-from uuid import uuid4
+from typing import Literal, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from .ids import (
     CharacterId,
@@ -28,8 +26,8 @@ from .ids import (
     new_event_id,
     new_trace_id,
 )
-from .npc import BeliefMode
 from .lore import LoreTier
+from .npc import BeliefMode
 
 
 class EventType(str, Enum):
@@ -98,7 +96,7 @@ class BaseEvent(BaseModel):
     trace_id: TraceId = Field(default_factory=new_trace_id)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     round_number: int = 0
-    actor_id: Optional[CharacterId] = None  # Character who performed the action
+    actor_id: CharacterId | None = None  # Character who performed the action
     witness_ids: list[CharacterId] = Field(default_factory=list)  # Characters who perceived this
 
     model_config = {"frozen": True}
@@ -114,10 +112,10 @@ class ActionEvent(BaseEvent):
 
     event_type: Literal[EventType.ACTION] = EventType.ACTION
     action_type: str
-    target_id: Optional[str] = None  # Room, Prop, Character, etc.
+    target_id: str | None = None  # Room, Prop, Character, etc.
     elaboration: str = ""  # Free-text elaboration from player
     success: bool = True
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
 
 class MoveEvent(ActionEvent):
@@ -127,7 +125,7 @@ class MoveEvent(ActionEvent):
     action_type: Literal["move"] = "move"
     from_room: RoomId
     to_room: RoomId
-    via_zone: Optional[ZoneId] = None
+    via_zone: ZoneId | None = None
 
 
 class ExamineEvent(ActionEvent):
@@ -249,7 +247,7 @@ class SanityEvent(BaseEvent):
     delta: int  # Negative = loss, positive = recovery (rare)
     current_sanity: int
     cause: str
-    triggered_revelation: Optional[LoreFactId] = None
+    triggered_revelation: LoreFactId | None = None
 
 
 class RiftEvent(BaseEvent):
@@ -283,7 +281,7 @@ class HotelActionEvent(BaseEvent):
     """Base class for hotel actor actions."""
 
     event_type: Literal[EventType.HOTEL_ACTION] = EventType.HOTEL_ACTION
-    actor_id: Optional[CharacterId] = None  # Hotel has no character ID
+    actor_id: CharacterId | None = None  # Hotel has no character ID
     hotel_action_type: str
     activity_points_spent: int
     remaining_activity_points: int
@@ -297,7 +295,7 @@ class WhisperEvent(HotelActionEvent):
     target_id: CharacterId
     content: str
     is_true: bool  # Whether the whisper contains truth or deception
-    related_lore_fact: Optional[LoreFactId] = None
+    related_lore_fact: LoreFactId | None = None
 
 
 class ShowThingEvent(HotelActionEvent):
@@ -445,7 +443,7 @@ class FalseBeliefFormedEvent(BaseEvent):
     character_id: CharacterId
     belief_content: str
     source: str  # "whisper", "hallucination", "corrupted_echo", "misread_journal"
-    related_lore_fact: Optional[LoreFactId] = None
+    related_lore_fact: LoreFactId | None = None
 
 
 class KnowledgeSharedEvent(BaseEvent):

@@ -6,12 +6,10 @@ engine validates to ValidatedActions, then applies to produce Events.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Any, Literal, Optional, Union
-from uuid import uuid4
+from typing import Any, Literal, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from .ids import (
     CharacterId,
@@ -21,9 +19,7 @@ from .ids import (
     RoomId,
     ZoneId,
 )
-from .events import EventType
 from .state import PropType
-
 
 # =============================================================================
 # Error Types
@@ -53,7 +49,9 @@ class PreconditionError(EngineError):
     """Action precondition not met."""
 
     def __init__(self, message: str, precondition: str, context: dict = None):
-        super().__init__(message, "PRECONDITION_FAILED", {"precondition": precondition, "context": context or {}})
+        super().__init__(
+            message, "PRECONDITION_FAILED", {"precondition": precondition, "context": context or {}}
+        )
         self.precondition = precondition
         self.context = context or {}
 
@@ -62,7 +60,11 @@ class KnowledgeLeakError(EngineError):
     """Attempt to access knowledge character shouldn't have."""
 
     def __init__(self, message: str, character_id: CharacterId, forbidden_knowledge: str):
-        super().__init__(message, "KNOWLEDGE_LEAK", {"character_id": character_id, "forbidden_knowledge": forbidden_knowledge})
+        super().__init__(
+            message,
+            "KNOWLEDGE_LEAK",
+            {"character_id": character_id, "forbidden_knowledge": forbidden_knowledge},
+        )
         self.character_id = character_id
         self.forbidden_knowledge = forbidden_knowledge
 
@@ -109,7 +111,7 @@ class ActionDraft(BaseModel):
 
     action_type: ActionType
     actor_id: CharacterId  # Who is acting
-    target_id: Optional[str] = None  # Room, Prop, Character, NPC, etc.
+    target_id: str | None = None  # Room, Prop, Character, NPC, etc.
     elaboration: str = ""  # Free-text description
     parameters: dict[str, Any] = Field(default_factory=dict)  # Action-specific params
 
@@ -126,7 +128,7 @@ class ValidatedAction(BaseModel):
 
     action_type: ActionType
     actor_id: CharacterId
-    target_id: Optional[str] = None
+    target_id: str | None = None
     elaboration: str = ""
     parameters: dict[str, Any] = Field(default_factory=dict)
     validation_notes: list[str] = Field(default_factory=list)  # Warnings, info
@@ -176,7 +178,7 @@ class ShoutActionDraft(ActionDraft):
     """Shout to adjacent rooms."""
 
     action_type: Literal[ActionType.SHOUT] = ActionType.SHOUT
-    target_id: Optional[str] = None  # Not used for shout
+    target_id: str | None = None  # Not used for shout
     parameters: dict[str, Any] = Field(default_factory=dict)  # "message", "direction"
 
 
@@ -223,7 +225,9 @@ class WhisperActionDraft(ActionDraft):
     action_type: Literal[ActionType.WHISPER] = ActionType.WHISPER
     actor_id: CharacterId  # Hotel uses a special ID or None
     target_id: CharacterId
-    parameters: dict[str, Any] = Field(default_factory=dict)  # "content", "is_true", "related_lore_fact"
+    parameters: dict[str, Any] = Field(
+        default_factory=dict
+    )  # "content", "is_true", "related_lore_fact"
 
 
 class ShowThingActionDraft(ActionDraft):
@@ -232,7 +236,9 @@ class ShowThingActionDraft(ActionDraft):
     action_type: Literal[ActionType.SHOW_THING] = ActionType.SHOW_THING
     actor_id: CharacterId
     target_id: CharacterId
-    parameters: dict[str, Any] = Field(default_factory=dict)  # "description", "is_real", "sanity_impact"
+    parameters: dict[str, Any] = Field(
+        default_factory=dict
+    )  # "description", "is_real", "sanity_impact"
 
 
 class LockDoorActionDraft(ActionDraft):
@@ -283,11 +289,12 @@ AnyActionDraft = Union[PlayerActionDraft, HotelActionDraft]
 # Validated Action Variants
 # =============================================================================
 
+
 class ValidatedMoveAction(ValidatedAction):
     action_type: Literal[ActionType.MOVE] = ActionType.MOVE
     target_id: RoomId
     from_room: RoomId
-    via_zone: Optional[ZoneId] = None
+    via_zone: ZoneId | None = None
     path_valid: bool = True
 
 
@@ -358,7 +365,7 @@ class ValidatedWhisperAction(ValidatedAction):
     target_id: CharacterId
     content: str
     is_true: bool
-    related_lore_fact: Optional[LoreFactId] = None
+    related_lore_fact: LoreFactId | None = None
     activity_points_spent: int = 1
 
 
@@ -414,6 +421,7 @@ AnyValidatedAction = Union[ValidatedPlayerAction, ValidatedHotelAction]
 # Helper Functions
 # =============================================================================
 
+
 def create_action_draft(action_type: ActionType, actor_id: CharacterId, **kwargs) -> ActionDraft:
     """Factory for creating action drafts."""
     return ActionDraft(action_type=action_type, actor_id=actor_id, **kwargs)
@@ -426,11 +434,25 @@ def validate_action_draft(draft: ActionDraft) -> list[ValidationError]:
     if not draft.actor_id:
         errors.append(ValidationError("Actor ID is required", "actor_id", draft.actor_id))
 
-    if draft.action_type in (ActionType.MOVE, ActionType.EXAMINE, ActionType.USE, ActionType.TALK,
-                              ActionType.PHONE, ActionType.INTERCOM, ActionType.SHARE,
-                              ActionType.READ_JOURNAL, ActionType.WHISPER, ActionType.SHOW_THING,
-                              ActionType.LOCK_DOOR, ActionType.CORRUPT_ECHO):
+    if draft.action_type in (
+        ActionType.MOVE,
+        ActionType.EXAMINE,
+        ActionType.USE,
+        ActionType.TALK,
+        ActionType.PHONE,
+        ActionType.INTERCOM,
+        ActionType.SHARE,
+        ActionType.READ_JOURNAL,
+        ActionType.WHISPER,
+        ActionType.SHOW_THING,
+        ActionType.LOCK_DOOR,
+        ActionType.CORRUPT_ECHO,
+    ):
         if not draft.target_id:
-            errors.append(ValidationError(f"Target ID required for {draft.action_type}", "target_id", draft.target_id))
+            errors.append(
+                ValidationError(
+                    f"Target ID required for {draft.action_type}", "target_id", draft.target_id
+                )
+            )
 
     return errors

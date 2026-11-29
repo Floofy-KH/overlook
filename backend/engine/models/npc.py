@@ -5,14 +5,11 @@ NPCs have knowledge slices and belief modes that determine how they respond.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from enum import Enum
-from typing import Annotated, Any, Literal, Optional
-from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
-from .ids import NPCId, KnowledgeSliceId, CharacterId, new_npc_id, new_knowledge_slice_id
+from .ids import CharacterId, KnowledgeSliceId, NPCId, new_npc_id
 from .lore import KnowledgeSlice
 from .state import CharacterSheet, Location
 
@@ -54,7 +51,7 @@ class NPC(BaseModel):
     dialogue_style: str = ""  # Prompt hint for Voices agent
     motivation: str = ""  # What they want
     fear: str = ""  # What they fear
-    location_override: Optional[Location] = None  # If different from character sheet
+    location_override: Location | None = None  # If different from character sheet
     is_active: bool = True
     met_characters: set[CharacterId] = Field(default_factory=set)  # Characters they've met
 
@@ -75,10 +72,10 @@ class NPCRoster(BaseModel):
     def add_knowledge_slice(self, slice: KnowledgeSlice) -> None:
         self.knowledge_slices[slice.slice_id] = slice
 
-    def get_npc(self, npc_id: NPCId) -> Optional[NPC]:
+    def get_npc(self, npc_id: NPCId) -> NPC | None:
         return self.npcs.get(npc_id)
 
-    def get_knowledge_slice(self, slice_id: KnowledgeSliceId) -> Optional[KnowledgeSlice]:
+    def get_knowledge_slice(self, slice_id: KnowledgeSliceId) -> KnowledgeSlice | None:
         return self.knowledge_slices.get(slice_id)
 
     def get_npcs_by_role(self, role: NPCRole) -> list[NPC]:
@@ -87,7 +84,9 @@ class NPCRoster(BaseModel):
     def get_active_npcs(self) -> list[NPC]:
         return [npc for npc in self.npcs.values() if npc.is_active]
 
-    def get_npcs_in_room(self, room_id: str, characters: dict[CharacterId, CharacterSheet]) -> list[NPC]:
+    def get_npcs_in_room(
+        self, room_id: str, characters: dict[CharacterId, CharacterSheet]
+    ) -> list[NPC]:
         """Get NPCs currently in a room."""
         result = []
         for npc in self.npcs.values():

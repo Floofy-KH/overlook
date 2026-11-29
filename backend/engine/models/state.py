@@ -5,31 +5,25 @@ Pure domain models - no framework imports, no I/O, no LLM calls.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Annotated, Any, Literal, Optional
-from uuid import uuid4
+from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from .ids import (
     CharacterId,
     JournalId,
     LoreFactId,
+    LoreTier,
     NPCId,
     PlayerId,
     PropId,
     RoomId,
     SessionId,
     ZoneId,
-    new_character_id,
-    new_journal_id,
-    new_session_id,
 )
 from .lore import LoreFact, RevelationDAG
-from .ids import LoreTier
-
 
 # =============================================================================
 # Enums
@@ -154,7 +148,7 @@ class Location(BaseModel):
 
     zone_id: ZoneId
     room_id: RoomId
-    coordinates: Optional[tuple[float, float]] = None  # For precise positioning
+    coordinates: tuple[float, float] | None = None  # For precise positioning
 
     model_config = {"frozen": True}
 
@@ -178,8 +172,12 @@ class WorldTruth(BaseModel):
     hotel_hunger: str = ""  # What feeds it
 
     # Victory conditions
-    win_conditions: list[str] = Field(default_factory=list)  # e.g., "leave_before_commitment", "break_succession", "sever_lake_connection"
-    loss_conditions: list[str] = Field(default_factory=list)  # e.g., "all_succumbed", "succession_completed"
+    win_conditions: list[str] = Field(
+        default_factory=list
+    )  # e.g., "leave_before_commitment", "break_succession", "sever_lake_connection"
+    loss_conditions: list[str] = Field(
+        default_factory=list
+    )  # e.g., "all_succumbed", "succession_completed"
 
     # Tier definitions
     tier_definitions: dict[int, str] = Field(default_factory=dict)  # 0-3: description of each tier
@@ -241,11 +239,11 @@ class Prop(BaseModel):
     prop_type: PropType
     name: str
     description: str
-    room_id: Optional[RoomId] = None  # None if carried
-    carrier_id: Optional[CharacterId] = None  # Character carrying it
+    room_id: RoomId | None = None  # None if carried
+    carrier_id: CharacterId | None = None  # Character carrying it
     is_portable: bool = True
     is_consumable: bool = False
-    uses_remaining: Optional[int] = None  # For consumables
+    uses_remaining: int | None = None  # For consumables
     state: dict[str, Any] = Field(default_factory=dict)  # e.g., {"lit": true, "fuel": 50}
     lore_fact_ids: list[LoreFactId] = Field(default_factory=list)  # Lore revealed by examining
     custom_data: dict[str, Any] = Field(default_factory=dict)
@@ -268,7 +266,9 @@ class HotelActorState(BaseModel):
     last_action_round: int = 0
     action_history: list[str] = Field(default_factory=list)  # For tension pacing
     tension_level: int = 0  # 0-100, overall tension
-    preferred_targets: list[CharacterId] = Field(default_factory=list)  # Characters hotel focuses on
+    preferred_targets: list[CharacterId] = Field(
+        default_factory=list
+    )  # Characters hotel focuses on
     corrupted_echoes: dict[NPCId, str] = Field(default_factory=dict)  # npc_id -> belief_mode
 
     model_config = {"frozen": True}
@@ -323,7 +323,7 @@ class FalseBelief(BaseModel):
     source: str  # How they acquired it
     formed_round: int
     strength: int = 100  # 0-100, how strongly they believe it
-    related_lore_fact: Optional[LoreFactId] = None  # The truth it contradicts
+    related_lore_fact: LoreFactId | None = None  # The truth it contradicts
     is_explicit: bool = True  # If false, it's a vague unease
 
     model_config = {"frozen": True}
@@ -376,7 +376,7 @@ class CharacterSheet(BaseModel):
     """Complete character state."""
 
     character_id: CharacterId
-    player_id: Optional[PlayerId] = None  # None for NPCs
+    player_id: PlayerId | None = None  # None for NPCs
     name: str
     archetype: str  # "caretaker", "historian", "mechanic", "medium", etc.
     location: Location
@@ -384,7 +384,9 @@ class CharacterSheet(BaseModel):
     sanity: int = 100  # 0-100
     max_sanity: int = 100
     stress: int = 0  # 0-100, temporary modifier
-    rift: dict[CharacterId, int] = Field(default_factory=dict)  # target -> rift level (0-100, higher = less trust)
+    rift: dict[CharacterId, int] = Field(
+        default_factory=dict
+    )  # target -> rift level (0-100, higher = less trust)
     trust: dict[CharacterId, int] = Field(default_factory=dict)  # target -> trust level (0-100)
     knowledge: KnowledgeSet = Field(default_factory=KnowledgeSet)
     journal_entries: list[JournalEntry] = Field(default_factory=list)
@@ -473,33 +475,33 @@ class GameState(BaseModel):
 
     # Session state
     is_active: bool = True
-    outcome: Optional[str] = None
+    outcome: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = {"frozen": True}
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def _reconstruct_complex_fields(cls, data: Any) -> Any:
         """Reconstruct LoreFact and RevelationDAG from dicts on deserialization."""
         if isinstance(data, dict):
             # Reconstruct lore_facts
-            if 'lore_facts' in data and isinstance(data['lore_facts'], dict):
+            if "lore_facts" in data and isinstance(data["lore_facts"], dict):
                 reconstructed = {}
-                for k, v in data['lore_facts'].items():
+                for k, v in data["lore_facts"].items():
                     if isinstance(v, dict):
                         reconstructed[k] = LoreFact.model_validate(v)
                     else:
                         reconstructed[k] = v
-                data['lore_facts'] = reconstructed
-            
+                data["lore_facts"] = reconstructed
+
             # Reconstruct revelation_dag
-            if 'revelation_dag' in data and isinstance(data['revelation_dag'], dict):
-                data['revelation_dag'] = RevelationDAG.model_validate(data['revelation_dag'])
+            if "revelation_dag" in data and isinstance(data["revelation_dag"], dict):
+                data["revelation_dag"] = RevelationDAG.model_validate(data["revelation_dag"])
         return data
 
-    def get_character(self, character_id: CharacterId) -> Optional[CharacterSheet]:
+    def get_character(self, character_id: CharacterId) -> CharacterSheet | None:
         """Get character by ID (PC or NPC)."""
         if character_id in self.characters:
             return self.characters[character_id]
@@ -510,20 +512,20 @@ class GameState(BaseModel):
             None,
         )
 
-    def get_player_character(self, player_id: PlayerId) -> Optional[CharacterSheet]:
+    def get_player_character(self, player_id: PlayerId) -> CharacterSheet | None:
         """Get the character controlled by a player."""
         char_id = self.player_character_map.get(player_id)
         if char_id:
             return self.characters.get(char_id)
         return None
 
-    def get_room(self, room_id: RoomId) -> Optional[Room]:
+    def get_room(self, room_id: RoomId) -> Room | None:
         return self.rooms.get(room_id)
 
-    def get_zone(self, zone_id: ZoneId) -> Optional[Zone]:
+    def get_zone(self, zone_id: ZoneId) -> Zone | None:
         return self.zones.get(zone_id)
 
-    def get_prop(self, prop_id: PropId) -> Optional[Prop]:
+    def get_prop(self, prop_id: PropId) -> Prop | None:
         return self.props.get(prop_id)
 
     def get_characters_in_room(self, room_id: RoomId) -> list[CharacterSheet]:

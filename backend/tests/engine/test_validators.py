@@ -5,74 +5,50 @@ from __future__ import annotations
 import pytest
 
 from backend.engine.models import (
-    SessionId,
-    CharacterId,
-    PlayerId,
-    RoomId,
-    ZoneId,
-    PropId,
-    NPCId,
-    LoreFactId,
-    EventId,
-    TraceId,
     ActionType,
-    WorldTruth,
     Location,
-    RoomCondition,
-    PropType,
-    Hazard,
-    SanityLevel,
-    RiftLevel,
-    TrustLevel,
+    LoreFactId,
     LoreTier,
-    new_session_id,
+    PropType,
+    RoomCondition,
+    RoomId,
+    WorldTruth,
     new_character_id,
     new_player_id,
-    new_room_id,
-    new_zone_id,
     new_prop_id,
-    new_npc_id,
-    new_lore_fact_id,
-    new_event_id,
-    new_trace_id,
-)
-from backend.engine.models.state import (
-    GameState,
-    Zone,
-    Room,
-    Prop,
-    CharacterSheet,
-    HotelActorState,
-    StormTimeline,
-    ClockState,
-    InventoryItem,
-    KnowledgeSet,
-    FalseBelief,
-    JournalEntry,
+    new_room_id,
+    new_session_id,
+    new_zone_id,
 )
 from backend.engine.models.actions import (
     ActionDraft,
-    MoveActionDraft,
     ExamineActionDraft,
-    TalkActionDraft,
+    MoveActionDraft,
     ShoutActionDraft,
-    PhoneActionDraft,
-    IntercomActionDraft,
-    ShareActionDraft,
-    UseActionDraft,
+    TalkActionDraft,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG
+from backend.engine.models.state import (
+    CharacterSheet,
+    GameState,
+    InventoryItem,
+    JournalEntry,
+    KnowledgeSet,
+    Prop,
+    Room,
+    StormTimeline,
+    Zone,
+)
+from backend.engine.rules.communication import get_intercom_status, get_phone_line_status
 from backend.engine.validators import (
-    validate_action,
-    check_preconditions,
-    check_movement_preconditions,
     check_communication_preconditions,
     check_examine_preconditions,
-    check_use_preconditions,
-    check_share_preconditions,
+    check_movement_preconditions,
     check_read_journal_preconditions,
+    check_share_preconditions,
+    check_use_preconditions,
+    validate_action,
 )
-from backend.engine.rules.communication import get_phone_line_status, get_intercom_status
 
 
 def create_test_state() -> GameState:
@@ -167,7 +143,7 @@ class TestMovementPreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id2 = list(state.rooms.keys())[1]
-        
+
         errors = check_movement_preconditions(char, room_id2, state)
         assert len(errors) == 0
 
@@ -175,7 +151,7 @@ class TestMovementPreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id1 = char.location.room_id
-        
+
         errors = check_movement_preconditions(char, room_id1, state)
         assert len(errors) == 1
         assert errors[0].precondition == "already_in_room"
@@ -184,7 +160,7 @@ class TestMovementPreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         fake_room = RoomId("fake_room")
-        
+
         errors = check_movement_preconditions(char, fake_room, state)
         assert len(errors) == 1
         assert errors[0].precondition == "invalid_target_room"
@@ -193,15 +169,19 @@ class TestMovementPreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id2 = list(state.rooms.keys())[1]
-        
+
         # Lock the room
-        state = state.model_copy(update={
-            "rooms": {
-                **state.rooms,
-                room_id2: state.rooms[room_id2].model_copy(update={"is_locked": True, "lock_description": "Rusted shut"})
+        state = state.model_copy(
+            update={
+                "rooms": {
+                    **state.rooms,
+                    room_id2: state.rooms[room_id2].model_copy(
+                        update={"is_locked": True, "lock_description": "Rusted shut"}
+                    ),
+                }
             }
-        })
-        
+        )
+
         errors = check_movement_preconditions(char, room_id2, state)
         assert len(errors) == 1
         assert errors[0].precondition == "room_locked"
@@ -210,10 +190,10 @@ class TestMovementPreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id2 = list(state.rooms.keys())[1]
-        
+
         char = char.model_copy(update={"conditions": ["incapacitated"]})
         state = state.model_copy(update={"characters": {char.character_id: char}})
-        
+
         errors = check_movement_preconditions(char, room_id2, state)
         assert len(errors) == 1
         assert errors[0].precondition == "incapacitated"
@@ -226,7 +206,7 @@ class TestCommunicationPreconditions:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         # Add second character in same room
         char2 = CharacterSheet(
             character_id=char2_id,
@@ -237,7 +217,7 @@ class TestCommunicationPreconditions:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         errors = check_communication_preconditions(char1, char2_id, state, "talk")
         assert len(errors) == 0
 
@@ -246,7 +226,7 @@ class TestCommunicationPreconditions:
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
         room_id2 = list(state.rooms.keys())[1]
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -256,7 +236,7 @@ class TestCommunicationPreconditions:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         errors = check_communication_preconditions(char1, char2_id, state, "talk")
         assert len(errors) == 1
         assert errors[0].precondition == "not_same_room"
@@ -265,12 +245,12 @@ class TestCommunicationPreconditions:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         # Advance storm to stage 2 (cuts phone lines)
-        state = state.model_copy(update={
-            "storm": state.storm.model_copy(update={"current_stage": 2})
-        })
-        
+        state = state.model_copy(
+            update={"storm": state.storm.model_copy(update={"current_stage": 2})}
+        )
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -280,7 +260,7 @@ class TestCommunicationPreconditions:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         # Add phones to both rooms
         phone_prop = Prop(
             prop_id=new_prop_id(),
@@ -290,7 +270,7 @@ class TestCommunicationPreconditions:
             room_id=char1.location.room_id,
         )
         state = state.model_copy(update={"props": {**state.props, phone_prop.prop_id: phone_prop}})
-        
+
         errors = check_communication_preconditions(char1, char2_id, state, "phone")
         assert len(errors) == 1
         assert errors[0].precondition == "phone_lines_down"
@@ -299,7 +279,7 @@ class TestCommunicationPreconditions:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         zone_id = char1.location.zone_id
-        
+
         errors = check_communication_preconditions(char1, zone_id, state, "intercom")
         assert len(errors) == 1
         assert errors[0].precondition == "no_intercom"
@@ -312,7 +292,7 @@ class TestExaminePreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         prop_id = list(state.props.keys())[0]
-        
+
         errors = check_examine_preconditions(char, str(prop_id), state)
         assert len(errors) == 0
 
@@ -320,15 +300,17 @@ class TestExaminePreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id = char.location.room_id
-        
+
         # Make room dark
-        state = state.model_copy(update={
-            "rooms": {
-                **state.rooms,
-                room_id: state.rooms[room_id].model_copy(update={"lighting": "dark"})
+        state = state.model_copy(
+            update={
+                "rooms": {
+                    **state.rooms,
+                    room_id: state.rooms[room_id].model_copy(update={"lighting": "dark"}),
+                }
             }
-        })
-        
+        )
+
         prop_id = list(state.props.keys())[0]
         errors = check_examine_preconditions(char, str(prop_id), state)
         assert len(errors) == 1
@@ -339,7 +321,7 @@ class TestExaminePreconditions:
         char = list(state.characters.values())[0]
         room_id = char.location.room_id
         prop_id = list(state.props.keys())[0]
-        
+
         # Make room dark but give character a lit flashlight
         flashlight = Prop(
             prop_id=new_prop_id(),
@@ -351,16 +333,18 @@ class TestExaminePreconditions:
             state={"lit": True, "battery": 100},
         )
         char = char.model_copy(update={"inventory": [InventoryItem(prop_id=flashlight.prop_id)]})
-        
-        state = state.model_copy(update={
-            "rooms": {
-                **state.rooms,
-                room_id: state.rooms[room_id].model_copy(update={"lighting": "dark"})
-            },
-            "props": {**state.props, flashlight.prop_id: flashlight},
-            "characters": {char.character_id: char},
-        })
-        
+
+        state = state.model_copy(
+            update={
+                "rooms": {
+                    **state.rooms,
+                    room_id: state.rooms[room_id].model_copy(update={"lighting": "dark"}),
+                },
+                "props": {**state.props, flashlight.prop_id: flashlight},
+                "characters": {char.character_id: char},
+            }
+        )
+
         errors = check_examine_preconditions(char, str(prop_id), state)
         assert len(errors) == 0
 
@@ -372,7 +356,7 @@ class TestUsePreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         prop_id = list(state.props.keys())[0]
-        
+
         errors = check_use_preconditions(char, prop_id, state)
         assert len(errors) == 0
 
@@ -380,13 +364,13 @@ class TestUsePreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id2 = list(state.rooms.keys())[1]
-        
+
         # Move prop to different room
         prop_id = list(state.props.keys())[0]
         prop = state.props[prop_id]
         prop = prop.model_copy(update={"room_id": room_id2})
         state = state.model_copy(update={"props": {prop_id: prop}})
-        
+
         errors = check_use_preconditions(char, prop_id, state)
         assert len(errors) == 1
         assert errors[0].precondition == "prop_not_accessible"
@@ -395,12 +379,12 @@ class TestUsePreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         prop_id = list(state.props.keys())[0]
-        
+
         # Make prop consumable with 0 uses
         prop = state.props[prop_id]
         prop = prop.model_copy(update={"is_consumable": True, "uses_remaining": 0})
         state = state.model_copy(update={"props": {prop_id: prop}})
-        
+
         errors = check_use_preconditions(char, prop_id, state)
         assert len(errors) == 1
         assert errors[0].precondition == "no_uses_remaining"
@@ -414,12 +398,12 @@ class TestSharePreconditions:
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
         lore_fact_id = LoreFactId("lore_1")
-        
+
         # Give char1 the knowledge
-        char1 = char1.model_copy(update={
-            "knowledge": KnowledgeSet(known_lore_facts={lore_fact_id})
-        })
-        
+        char1 = char1.model_copy(
+            update={"knowledge": KnowledgeSet(known_lore_facts={lore_fact_id})}
+        )
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -428,8 +412,10 @@ class TestSharePreconditions:
             location=char1.location,
             sanity=100,
         )
-        state = state.model_copy(update={"characters": {**state.characters, char1.character_id: char1, char2_id: char2}})
-        
+        state = state.model_copy(
+            update={"characters": {**state.characters, char1.character_id: char1, char2_id: char2}}
+        )
+
         errors = check_share_preconditions(char1, char2_id, [str(lore_fact_id)], state)
         assert len(errors) == 0
 
@@ -437,7 +423,7 @@ class TestSharePreconditions:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -447,7 +433,7 @@ class TestSharePreconditions:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         errors = check_share_preconditions(char1, char2_id, ["unknown_fact"], state)
         assert len(errors) == 1
         assert errors[0].precondition == "actor_unknown_facts"
@@ -460,7 +446,7 @@ class TestReadJournalPreconditions:
         state = create_test_state()
         char = list(state.characters.values())[0]
         entry_id = "journal_1"
-        
+
         # Add journal entry by this character
         entry = JournalEntry(
             entry_id=entry_id,
@@ -470,14 +456,14 @@ class TestReadJournalPreconditions:
             location=char.location.room_id,
         )
         state = state.model_copy(update={"all_journal_entries": {entry_id: entry}})
-        
+
         errors = check_read_journal_preconditions(char, entry_id, state)
         assert len(errors) == 0
 
     def test_invalid_read_nonexistent_journal(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         errors = check_read_journal_preconditions(char, "nonexistent", state)
         assert len(errors) == 1
         assert errors[0].precondition == "entry_not_found"
@@ -490,14 +476,14 @@ class TestValidateAction:
         state = create_test_state()
         char = list(state.characters.values())[0]
         room_id2 = list(state.rooms.keys())[1]
-        
+
         draft = MoveActionDraft(
             actor_id=char.character_id,
             target_id=room_id2,
         )
-        
+
         result = validate_action(draft, state)
-        assert hasattr(result, 'action_type')
+        assert hasattr(result, "action_type")
         assert result.action_type == ActionType.MOVE
         assert result.target_id == room_id2
 
@@ -505,14 +491,14 @@ class TestValidateAction:
         state = create_test_state()
         char = list(state.characters.values())[0]
         prop_id = list(state.props.keys())[0]
-        
+
         draft = ExamineActionDraft(
             actor_id=char.character_id,
             target_id=prop_id,
         )
-        
+
         result = validate_action(draft, state)
-        assert hasattr(result, 'action_type')
+        assert hasattr(result, "action_type")
         assert result.action_type == ActionType.EXAMINE
         assert result.accessible is True
 
@@ -520,7 +506,7 @@ class TestValidateAction:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -530,42 +516,42 @@ class TestValidateAction:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         draft = TalkActionDraft(
             actor_id=char1.character_id,
             target_id=char2_id,
         )
-        
+
         result = validate_action(draft, state)
-        assert hasattr(result, 'action_type')
+        assert hasattr(result, "action_type")
         assert result.action_type == ActionType.TALK
         assert result.same_room is True
 
     def test_validate_shout_action(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         draft = ShoutActionDraft(
             actor_id=char.character_id,
             parameters={"message": "Hello!"},
         )
-        
+
         result = validate_action(draft, state)
-        assert hasattr(result, 'action_type')
+        assert hasattr(result, "action_type")
         assert result.action_type == ActionType.SHOUT
         assert result.message == "Hello!"
 
     def test_validate_invalid_action_missing_target(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         # Test with empty target_id
         draft = ActionDraft(
             action_type=ActionType.MOVE,
             actor_id=char.character_id,
             target_id="",
         )
-        
+
         result = validate_action(draft, state)
         assert isinstance(result, list)
         assert len(result) > 0
@@ -583,18 +569,18 @@ class TestPhoneLineStatus:
 
     def test_phone_cut_storm_stage_2(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "storm": state.storm.model_copy(update={"current_stage": 2})
-        })
+        state = state.model_copy(
+            update={"storm": state.storm.model_copy(update={"current_stage": 2})}
+        )
         status = get_phone_line_status(state)
         assert status["functional"] is False
         assert status["reason"] == "storm_damage"
 
     def test_phone_degraded_storm_stage_1(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "storm": state.storm.model_copy(update={"current_stage": 1})
-        })
+        state = state.model_copy(
+            update={"storm": state.storm.model_copy(update={"current_stage": 1})}
+        )
         status = get_phone_line_status(state)
         assert status["functional"] is True
         assert status["reason"] == "degraded"
@@ -613,11 +599,11 @@ class TestIntercomStatus:
     def test_intercom_degraded_high_zone_activity(self):
         state = create_test_state()
         zone_id = list(state.zones.keys())[0]
-        state = state.model_copy(update={
-            "hotel": state.hotel.model_copy(update={
-                "activity_level_by_zone": {zone_id: 50}
-            })
-        })
+        state = state.model_copy(
+            update={
+                "hotel": state.hotel.model_copy(update={"activity_level_by_zone": {zone_id: 50}})
+            }
+        )
         status = get_intercom_status(state, zone_id)
         assert status["functional"] is True
         assert status["reason"] == "degraded"
@@ -625,11 +611,11 @@ class TestIntercomStatus:
     def test_intercom_cut_very_high_zone_activity(self):
         state = create_test_state()
         zone_id = list(state.zones.keys())[0]
-        state = state.model_copy(update={
-            "hotel": state.hotel.model_copy(update={
-                "activity_level_by_zone": {zone_id: 80}
-            })
-        })
+        state = state.model_copy(
+            update={
+                "hotel": state.hotel.model_copy(update={"activity_level_by_zone": {zone_id: 80}})
+            }
+        )
         status = get_intercom_status(state, zone_id)
         assert status["functional"] is False
         assert status["reason"] == "hotel_corruption"

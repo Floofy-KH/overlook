@@ -7,24 +7,20 @@ Same projection always yields same ActionDraft (deterministic tiebreaking via ha
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from backend.engine.models import (
-    CharacterId,
-    RoomId,
-    PropId,
-    PropType,
-    ActionType,
     ActionDraft,
+    ActionType,
+    CharacterId,
     CharacterSheet,
-    Room,
     Prop,
-    SanityLevel,
+    PropId,
     RiftLevel,
-    TrustLevel,
+    Room,
+    RoomId,
+    SanityLevel,
 )
 from backend.engine.projections import CharacterProjection
-
 
 # Priority constants (lower = higher priority)
 PRIORITY_NPC_COMMUNICATION = 10
@@ -99,8 +95,12 @@ def build_action_context(projection: CharacterProjection) -> ActionContext:
         visible_characters=projection.visible_characters,
         visible_npcs=projection.visible_npcs,
         adjacent_room_ids=projection.location.get("adjacent_room_ids", []),
-        visited_room_ids=projection.location.get("visited_room_ids", [projection.location["room_id"]]),
-        room_visit_path=projection.location.get("room_visit_path", [projection.location["room_id"]]),
+        visited_room_ids=projection.location.get(
+            "visited_room_ids", [projection.location["room_id"]]
+        ),
+        room_visit_path=projection.location.get(
+            "room_visit_path", [projection.location["room_id"]]
+        ),
         known_facts=projection.known_facts,
         pending_revelations=projection.pending_revelations,
         hotel_tension=projection.hotel_tension,
@@ -151,16 +151,16 @@ def _has_pending_revelation_in_room(context: ActionContext) -> bool:
 
 def _choose_room_for_pending_revelations(context: ActionContext, seed: str) -> RoomId | None:
     """Choose the best adjacent room to move toward pending revelations.
-    
+
     Returns the adjacent room_id that leads toward a room containing props
     with pending revelation facts, or None if no such path exists.
     """
     if not context.pending_revelations:
         return None
-    
+
     # Get the fact IDs we're looking for
     pending_fact_ids = {p["fact_id"] for p in context.pending_revelations}
-    
+
     # Prefer rooms not yet visited by this character; room IDs come from the
     # sanitized location projection, not raw game state.
     visited = set(context.visited_room_ids)
@@ -204,7 +204,7 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
                 action_type=ActionType.MOVE,
                 actor_id=context.character_id,
                 target_id=target_room,
-                elaboration=f"Seek safety in adjacent room",
+                elaboration="Seek safety in adjacent room",
                 parameters={},
             )
 
@@ -277,7 +277,7 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
                 action_type=ActionType.MOVE,
                 actor_id=context.character_id,
                 target_id=target_room,
-                elaboration=f"Move toward room with clues",
+                elaboration="Move toward room with clues",
                 parameters={},
             )
         # Fallback: random adjacent room
@@ -286,7 +286,7 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
             action_type=ActionType.MOVE,
             actor_id=context.character_id,
             target_id=target_room,
-            elaboration=f"Explore adjacent room for clues",
+            elaboration="Explore adjacent room for clues",
             parameters={},
         )
 
@@ -294,16 +294,22 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
     # Also consider moving toward other PCs for potential communication
     if context.activity_points > 0 and context.adjacent_room_ids:
         # Prefer unvisited rooms so exploration eventually covers the map.
-        unvisited = [room_id for room_id in context.adjacent_room_ids if room_id not in context.visited_room_ids]
+        unvisited = [
+            room_id
+            for room_id in context.adjacent_room_ids
+            if room_id not in context.visited_room_ids
+        ]
         previous_room = context.room_visit_path[-2] if len(context.room_visit_path) > 1 else None
-        candidates = unvisited or [room_id for room_id in context.adjacent_room_ids if room_id != previous_room]
+        candidates = unvisited or [
+            room_id for room_id in context.adjacent_room_ids if room_id != previous_room
+        ]
         candidates = candidates or context.adjacent_room_ids
         target_room = sorted(candidates, key=str)[0]
         return PRIORITY_INVESTIGATION, ActionDraft(
             action_type=ActionType.MOVE,
             actor_id=context.character_id,
             target_id=target_room,
-            elaboration=f"Explore adjacent room",
+            elaboration="Explore adjacent room",
             parameters={},
         )
 
@@ -331,6 +337,7 @@ def resolve_intent(projection: CharacterProjection) -> ActionDraft:
 # =============================================================================
 # Alternative Action Creation (for completeness - handles all action types)
 # =============================================================================
+
 
 def create_move_action(
     actor_id: CharacterId,

@@ -11,64 +11,50 @@ from __future__ import annotations
 import pytest
 
 from backend.engine.models import (
-    SessionId,
-    CharacterId,
-    PlayerId,
-    RoomId,
-    ZoneId,
-    PropId,
-    NPCId,
-    LoreFactId,
-    EventId,
-    TraceId,
-    WorldTruth,
-    Location,
-    RoomCondition,
-    PropType,
     Hazard,
-    SanityLevel,
-    RiftLevel,
-    TrustLevel,
+    Location,
+    LoreFactId,
     LoreTier,
-    new_session_id,
+    PropType,
+    RiftLevel,
+    RoomCondition,
+    SanityLevel,
+    TrustLevel,
+    WorldTruth,
     new_character_id,
-    new_player_id,
-    new_room_id,
-    new_zone_id,
-    new_prop_id,
     new_npc_id,
-    new_lore_fact_id,
-    new_event_id,
+    new_player_id,
+    new_prop_id,
+    new_room_id,
+    new_session_id,
     new_trace_id,
-)
-from backend.engine.models.state import (
-    GameState,
-    Zone,
-    Room,
-    Prop,
-    CharacterSheet,
-    HotelActorState,
-    StormTimeline,
-    ClockState,
-    InventoryItem,
-    KnowledgeSet,
-    FalseBelief,
-    JournalEntry,
+    new_zone_id,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
-from backend.engine.models.npc import NPC, NPCRole, BeliefMode, KnowledgeSlice
+from backend.engine.models.npc import NPC, BeliefMode, KnowledgeSlice, NPCRole
+from backend.engine.models.state import (
+    CharacterSheet,
+    FalseBelief,
+    GameState,
+    HotelActorState,
+    InventoryItem,
+    KnowledgeSet,
+    Prop,
+    Room,
+    StormTimeline,
+    Zone,
+)
 from backend.engine.projections import (
     build_projection,
     build_projections_for_all_characters,
     validate_projection_no_leaks,
-    CharacterProjection,
 )
 
 
 def create_split_party_state() -> GameState:
     """Create a test state with characters in different zones/rooms."""
     session_id = new_session_id()
-    
+
     # Characters
     char1_id = new_character_id()
     char2_id = new_character_id()
@@ -76,17 +62,17 @@ def create_split_party_state() -> GameState:
     player1_id = new_player_id()
     player2_id = new_player_id()
     player3_id = new_player_id()
-    
+
     # Zones and rooms - Split party across zones
     zone1_id = new_zone_id()
     zone2_id = new_zone_id()
     zone3_id = new_zone_id()
-    
+
     room1_id = new_room_id()  # Zone 1 - Lobby
     room2_id = new_room_id()  # Zone 1 - Dining Room (adjacent to room1)
     room3_id = new_room_id()  # Zone 2 - Basement
     room4_id = new_room_id()  # Zone 3 - Attic
-    
+
     # Props in different locations
     prop1_id = new_prop_id()  # In room1 (Lobby)
     prop2_id = new_prop_id()  # In room2 (Dining Room)
@@ -94,14 +80,14 @@ def create_split_party_state() -> GameState:
     prop4_id = new_prop_id()  # In room4 (Attic)
     prop_carried1 = new_prop_id()  # Carried by char1
     prop_carried2 = new_prop_id()  # Carried by char2
-    
+
     # Lore facts
     lore1_id = LoreFactId("lore_surface_lobby")  # TIER_0, in lobby
     lore2_id = LoreFactId("lore_dining_secret")  # TIER_0, in dining room
     lore3_id = LoreFactId("lore_basement_ritual")  # TIER_1, in basement
     lore4_id = LoreFactId("lore_attic_truth")  # TIER_2, in attic
     lore5_id = LoreFactId("lore_core_hidden")  # TIER_3, hidden truth
-    
+
     world_truth = WorldTruth(
         entity_nature="The hotel is a living entity feeding on memories",
         entity_goal="Succession - replace a guest's identity",
@@ -112,7 +98,7 @@ def create_split_party_state() -> GameState:
         win_conditions=["leave_before_commitment", "break_succession", "sever_lake_connection"],
         loss_conditions=["all_succumbed", "succession_completed"],
     )
-    
+
     zone1 = Zone(
         zone_id=zone1_id,
         name="Main Floor",
@@ -120,7 +106,7 @@ def create_split_party_state() -> GameState:
         room_ids=[room1_id, room2_id],
         hotel_activity_level=10,
     )
-    
+
     zone2 = Zone(
         zone_id=zone2_id,
         name="Basement",
@@ -128,7 +114,7 @@ def create_split_party_state() -> GameState:
         room_ids=[room3_id],
         hotel_activity_level=50,
     )
-    
+
     zone3 = Zone(
         zone_id=zone3_id,
         name="Attic",
@@ -136,7 +122,7 @@ def create_split_party_state() -> GameState:
         room_ids=[room4_id],
         hotel_activity_level=30,
     )
-    
+
     room1 = Room(
         room_id=room1_id,
         zone_id=zone1_id,
@@ -147,7 +133,7 @@ def create_split_party_state() -> GameState:
         connected_room_ids={"north": room2_id},
         lighting="electric",
     )
-    
+
     room2 = Room(
         room_id=room2_id,
         zone_id=zone1_id,
@@ -158,7 +144,7 @@ def create_split_party_state() -> GameState:
         connected_room_ids={"south": room1_id},
         lighting="candle",
     )
-    
+
     room3 = Room(
         room_id=room3_id,
         zone_id=zone2_id,
@@ -169,7 +155,7 @@ def create_split_party_state() -> GameState:
         hazard=Hazard.SUPERNATURAL,
         lighting="emergency",
     )
-    
+
     room4 = Room(
         room_id=room4_id,
         zone_id=zone3_id,
@@ -179,7 +165,7 @@ def create_split_party_state() -> GameState:
         prop_ids=[prop4_id],
         lighting="dark",
     )
-    
+
     prop1 = Prop(
         prop_id=prop1_id,
         prop_type=PropType.LEDGER,
@@ -188,7 +174,7 @@ def create_split_party_state() -> GameState:
         room_id=room1_id,
         lore_fact_ids=[lore1_id],
     )
-    
+
     prop2 = Prop(
         prop_id=prop2_id,
         prop_type=PropType.PHOTOGRAPH,
@@ -197,7 +183,7 @@ def create_split_party_state() -> GameState:
         room_id=room2_id,
         lore_fact_ids=[lore2_id],
     )
-    
+
     prop3 = Prop(
         prop_id=prop3_id,
         prop_type=PropType.LEDGER,
@@ -206,7 +192,7 @@ def create_split_party_state() -> GameState:
         room_id=room3_id,
         lore_fact_ids=[lore3_id],
     )
-    
+
     prop4 = Prop(
         prop_id=prop4_id,
         prop_type=PropType.DIARY,
@@ -215,7 +201,7 @@ def create_split_party_state() -> GameState:
         room_id=room4_id,
         lore_fact_ids=[lore4_id],
     )
-    
+
     prop_carried_1 = Prop(
         prop_id=prop_carried1,
         prop_type=PropType.FLASHLIGHT,
@@ -223,7 +209,7 @@ def create_split_party_state() -> GameState:
         description="Working but dim",
         carrier_id=char1_id,
     )
-    
+
     prop_carried_2 = Prop(
         prop_id=prop_carried2,
         prop_type=PropType.KEY,
@@ -231,7 +217,7 @@ def create_split_party_state() -> GameState:
         description="Rusty iron key",
         carrier_id=char2_id,
     )
-    
+
     # Character 1 in room1 (Lobby) - knows lore1
     char1 = CharacterSheet(
         character_id=char1_id,
@@ -256,7 +242,7 @@ def create_split_party_state() -> GameState:
             hearsay={lore2_id: char2_id},  # Heard about dining room secret from char2
         ),
     )
-    
+
     # Character 2 in room2 (Dining Room) - knows lore1, lore2
     char2 = CharacterSheet(
         character_id=char2_id,
@@ -273,7 +259,7 @@ def create_split_party_state() -> GameState:
             known_lore_facts={lore1_id, lore2_id},
         ),
     )
-    
+
     # Character 3 in room3 (Basement) - knows lore1, lore2, lore3
     char3 = CharacterSheet(
         character_id=char3_id,
@@ -298,7 +284,7 @@ def create_split_party_state() -> GameState:
             ],
         ),
     )
-    
+
     # Lore facts
     lore1 = LoreFact(
         lore_fact_id=lore1_id,
@@ -307,7 +293,7 @@ def create_split_party_state() -> GameState:
         content="Odd symbols carved into the lobby pillars",
         category="hotel",
     )
-    
+
     lore2 = LoreFact(
         lore_fact_id=lore2_id,
         tier=LoreTier.TIER_0,
@@ -317,7 +303,7 @@ def create_split_party_state() -> GameState:
         prerequisites=[lore1_id],
         sanity_cost=10,
     )
-    
+
     lore3 = LoreFact(
         lore_fact_id=lore3_id,
         tier=LoreTier.TIER_1,
@@ -327,7 +313,7 @@ def create_split_party_state() -> GameState:
         prerequisites=[lore2_id],
         sanity_cost=20,
     )
-    
+
     lore4 = LoreFact(
         lore_fact_id=lore4_id,
         tier=LoreTier.TIER_2,
@@ -337,7 +323,7 @@ def create_split_party_state() -> GameState:
         prerequisites=[lore3_id],
         sanity_cost=25,
     )
-    
+
     lore5 = LoreFact(
         lore_fact_id=lore5_id,
         tier=LoreTier.TIER_3,
@@ -348,7 +334,7 @@ def create_split_party_state() -> GameState:
         sanity_cost=30,
         is_hidden_truth=True,
     )
-    
+
     dag = RevelationDAG()
     dag.add_fact(lore1)
     dag.add_fact(lore2)
@@ -356,18 +342,15 @@ def create_split_party_state() -> GameState:
     dag.add_fact(lore4)
     dag.add_fact(lore5)
     dag.tier_crossing_costs[(LoreTier.TIER_0, LoreTier.TIER_1)] = TierCrossingCost(
-        from_tier=LoreTier.TIER_0, to_tier=LoreTier.TIER_1,
-        base_sanity_cost=5, base_rift_cost=2
+        from_tier=LoreTier.TIER_0, to_tier=LoreTier.TIER_1, base_sanity_cost=5, base_rift_cost=2
     )
     dag.tier_crossing_costs[(LoreTier.TIER_1, LoreTier.TIER_2)] = TierCrossingCost(
-        from_tier=LoreTier.TIER_1, to_tier=LoreTier.TIER_2,
-        base_sanity_cost=10, base_rift_cost=5
+        from_tier=LoreTier.TIER_1, to_tier=LoreTier.TIER_2, base_sanity_cost=10, base_rift_cost=5
     )
     dag.tier_crossing_costs[(LoreTier.TIER_2, LoreTier.TIER_3)] = TierCrossingCost(
-        from_tier=LoreTier.TIER_2, to_tier=LoreTier.TIER_3,
-        base_sanity_cost=15, base_rift_cost=10
+        from_tier=LoreTier.TIER_2, to_tier=LoreTier.TIER_3, base_sanity_cost=15, base_rift_cost=10
     )
-    
+
     return GameState(
         session_id=session_id,
         scenario_id="test_split_party",
@@ -377,16 +360,23 @@ def create_split_party_state() -> GameState:
         zones={zone1_id: zone1, zone2_id: zone2, zone3_id: zone3},
         rooms={room1_id: room1, room2_id: room2, room3_id: room3, room4_id: room4},
         props={
-            prop1_id: prop1, prop2_id: prop2, prop3_id: prop3, 
-            prop4_id: prop4, prop_carried1: prop_carried_1, prop_carried2: prop_carried_2
+            prop1_id: prop1,
+            prop2_id: prop2,
+            prop3_id: prop3,
+            prop4_id: prop4,
+            prop_carried1: prop_carried_1,
+            prop_carried2: prop_carried_2,
         },
         characters={char1_id: char1, char2_id: char2, char3_id: char3},
         player_character_map={player1_id: char1_id, player2_id: char2_id, player3_id: char3_id},
         hotel=HotelActorState(activity_points=5, tension_level=20),
         storm=StormTimeline(current_stage=1),
         lore_facts={
-            lore1_id: lore1, lore2_id: lore2, 
-            lore3_id: lore3, lore4_id: lore4, lore5_id: lore5
+            lore1_id: lore1,
+            lore2_id: lore2,
+            lore3_id: lore3,
+            lore4_id: lore4,
+            lore5_id: lore5,
         },
         revelation_dag=dag,
     )
@@ -399,13 +389,13 @@ class TestSplitPartyKnowledgeIsolation:
         """Character in lobby only sees lobby props and carried items."""
         state = create_split_party_state()
         char1 = state.characters[list(state.characters.keys())[0]]  # Arthur in lobby
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         # Should see prop1 (in lobby) and prop_carried1 (carried)
         prop_ids = {p.prop_id for p in proj.visible_props}
         assert len(prop_ids) == 2
-        
+
         # Should NOT see prop2 (dining room), prop3 (basement), prop4 (attic), prop_carried2
         for prop in proj.visible_props:
             assert prop.room_id == char1.location.room_id or prop.carrier_id == char1.character_id
@@ -415,12 +405,12 @@ class TestSplitPartyKnowledgeIsolation:
         state = create_split_party_state()
         chars = list(state.characters.values())
         char2 = chars[1]  # Beatrice in dining room
-        
+
         proj = build_projection(state, char2.character_id)
-        
+
         prop_ids = {p.prop_id for p in proj.visible_props}
         assert len(prop_ids) == 2
-        
+
         for prop in proj.visible_props:
             assert prop.room_id == char2.location.room_id or prop.carrier_id == char2.character_id
 
@@ -429,9 +419,9 @@ class TestSplitPartyKnowledgeIsolation:
         state = create_split_party_state()
         chars = list(state.characters.values())
         char3 = chars[2]  # Caleb in basement
-        
+
         proj = build_projection(state, char3.character_id)
-        
+
         for prop in proj.visible_props:
             assert prop.room_id == char3.location.room_id or prop.carrier_id == char3.character_id
 
@@ -442,9 +432,9 @@ class TestSplitPartyKnowledgeIsolation:
         char1 = chars[0]  # Arthur in lobby
         char2 = chars[1]  # Beatrice in dining room
         char3 = chars[2]  # Caleb in basement
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         visible_ids = {c.character_id for c in proj.visible_characters}
         assert char2.character_id not in visible_ids
         assert char3.character_id not in visible_ids
@@ -456,9 +446,9 @@ class TestSplitPartyKnowledgeIsolation:
         char2 = chars[1]  # Beatrice in dining room
         char1 = chars[0]  # Arthur in lobby
         char3 = chars[2]  # Caleb in basement
-        
+
         proj = build_projection(state, char2.character_id)
-        
+
         visible_ids = {c.character_id for c in proj.visible_characters}
         assert char1.character_id not in visible_ids
         assert char3.character_id not in visible_ids
@@ -470,9 +460,9 @@ class TestSplitPartyKnowledgeIsolation:
         char3 = chars[2]  # Caleb in basement
         char1 = chars[0]  # Arthur in lobby
         char2 = chars[1]  # Beatrice in dining room
-        
+
         proj = build_projection(state, char3.character_id)
-        
+
         visible_ids = {c.character_id for c in proj.visible_characters}
         assert char1.character_id not in visible_ids
         assert char2.character_id not in visible_ids
@@ -487,18 +477,18 @@ class TestFalseBeliefIsolation:
         chars = list(state.characters.values())
         char1 = chars[0]  # Arthur - has false belief
         char2 = chars[1]  # Beatrice - no false beliefs
-        
+
         proj2 = build_projection(state, char2.character_id)
-        
+
         # Char2's known_facts should not include char1's false belief
         fact_ids = {f["fact_id"] for f in proj2.known_facts}
         assert "fb_arthur_1" not in fact_ids
-        
+
         # But char1's projection should have it
         proj1 = build_projection(state, char1.character_id)
         fact_ids1 = {f["fact_id"] for f in proj1.known_facts}
         assert "fb_arthur_1" in fact_ids1
-        
+
         fb = next(f for f in proj1.known_facts if f["fact_id"] == "fb_arthur_1")
         assert fb["is_false_belief"] is True
         assert fb["source"] == "whisper"
@@ -510,19 +500,19 @@ class TestFalseBeliefIsolation:
         char1 = chars[0]  # Arthur
         char2 = chars[1]  # Beatrice
         char3 = chars[2]  # Caleb - has false belief
-        
+
         proj1 = build_projection(state, char1.character_id)
         proj2 = build_projection(state, char2.character_id)
-        
+
         for proj in [proj1, proj2]:
             fact_ids = {f["fact_id"] for f in proj.known_facts}
             assert "fb_caleb_1" not in fact_ids
-        
+
         # But char3 should see it
         proj3 = build_projection(state, char3.character_id)
         fact_ids3 = {f["fact_id"] for f in proj3.known_facts}
         assert "fb_caleb_1" in fact_ids3
-        
+
         fb = next(f for f in proj3.known_facts if f["fact_id"] == "fb_caleb_1")
         assert fb["is_false_belief"] is True
         assert fb["source"] == "hallucination"
@@ -532,15 +522,15 @@ class TestFalseBeliefIsolation:
         state = create_split_party_state()
         chars = list(state.characters.values())
         char1 = chars[0]  # Arthur - has hearsay about lore2 from char2
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         # lore2 should appear in known_facts but marked as hearsay
         lore2_facts = [f for f in proj.known_facts if f["fact_id"] == "lore_dining_secret"]
         assert len(lore2_facts) == 1
         assert lore2_facts[0]["is_false_belief"] is False
         assert "hearsay" in lore2_facts[0]["source"]
-        
+
         # But char1 does NOT have it in known_lore_facts (only hearsay)
         # The projection's known_entities should not include hearsay facts
         entity_fact_ids = {e["fact_id"] for e in proj.known_entities}
@@ -553,18 +543,18 @@ class TestHiddenWorldTruthNeverExposed:
     def test_no_character_sees_tier3_hidden_truth(self):
         """No character projection contains the TIER_3 hidden truth."""
         state = create_split_party_state()
-        
+
         for char_id in state.characters:
             proj = build_projection(state, char_id)
-            
+
             # Check known_facts
             fact_ids = {f["fact_id"] for f in proj.known_facts}
             assert "lore_core_hidden" not in fact_ids
-            
+
             # Check known_entities
             entity_fact_ids = {e["fact_id"] for e in proj.known_entities}
             assert "lore_core_hidden" not in entity_fact_ids
-            
+
             # Check pending_revelations - should not include TIER_3 until TIER_2 known
             pending_ids = {p["fact_id"] for p in proj.pending_revelations}
             assert "lore_core_hidden" not in pending_ids
@@ -572,13 +562,15 @@ class TestHiddenWorldTruthNeverExposed:
     def test_hidden_world_truth_content_never_in_projection(self):
         """The actual content of world_truth never appears in any projection."""
         state = create_split_party_state()
-        
+
         for char_id in state.characters:
             proj = build_projection(state, char_id)
-            
+
             # Serialize projection to string and check for world_truth content
-            all_content = str(proj.known_facts) + str(proj.known_entities) + str(proj.pending_revelations)
-            
+            all_content = (
+                str(proj.known_facts) + str(proj.known_entities) + str(proj.pending_revelations)
+            )
+
             # These are from world_truth.entity_nature and lore5 content
             assert "living entity feeding on memories" not in all_content
             assert "memetic parasite" not in all_content
@@ -589,9 +581,9 @@ class TestHiddenWorldTruthNeverExposed:
         """The world_truth object itself is never included in projections."""
         state = create_split_party_state()
         char1 = list(state.characters.values())[0]
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         # The projection dataclass is frozen with slots=True
         # Check that world_truth is not a field
         assert not hasattr(proj, "world_truth")
@@ -607,11 +599,11 @@ class TestRevelationDAGGating:
         """Arthur (knows TIER_0) only has TIER_1 as pending."""
         state = create_split_party_state()
         char1 = list(state.characters.values())[0]  # Knows lore1 (TIER_0)
-        
+
         proj = build_projection(state, char1.character_id)
         pending_ids = {p["fact_id"] for p in proj.pending_revelations}
         pending_tiers = {p["tier"] for p in proj.pending_revelations}
-        
+
         # Should have lore2 (TIER_0 but prereq met) and lore3 (TIER_1) as pending
         # lore2 has prereq lore1 which char1 knows
         # lore3 has prereq lore2 which char1 does NOT know yet
@@ -627,10 +619,10 @@ class TestRevelationDAGGating:
         state = create_split_party_state()
         chars = list(state.characters.values())
         char2 = chars[1]  # Knows lore1, lore2 (both TIER_0)
-        
+
         proj = build_projection(state, char2.character_id)
         pending_ids = {p["fact_id"] for p in proj.pending_revelations}
-        
+
         # Should have lore3 (TIER_1) as pending since prereq lore2 is known
         assert "lore_basement_ritual" in pending_ids
         # But not lore4 (TIER_2) since lore3 not known
@@ -641,10 +633,10 @@ class TestRevelationDAGGating:
         state = create_split_party_state()
         chars = list(state.characters.values())
         char3 = chars[2]  # Knows lore1, lore2, lore3
-        
+
         proj = build_projection(state, char3.character_id)
         pending_ids = {p["fact_id"] for p in proj.pending_revelations}
-        
+
         # Should have lore4 (TIER_2) as pending since prereq lore3 is known
         assert "lore_attic_truth" in pending_ids
         # But not lore5 (TIER_3) since lore4 not known
@@ -655,13 +647,13 @@ class TestRevelationDAGGating:
         state = create_split_party_state()
         chars = list(state.characters.values())
         char2 = chars[1]  # Knows TIER_0 x2, TIER_1 pending
-        
+
         proj = build_projection(state, char2.character_id)
-        
+
         # Find the TIER_1 pending revelation
         tier1_pending = [p for p in proj.pending_revelations if p["tier"] == LoreTier.TIER_1]
         assert len(tier1_pending) == 1
-        
+
         # Should have tier info
         assert "tier" in tier1_pending[0]
         assert tier1_pending[0]["tier"] == LoreTier.TIER_1
@@ -677,20 +669,20 @@ class TestRiftAndTrustIsolation:
         char1 = chars[0]  # No rift entries
         char2 = chars[1]  # Rift with char1 = 30
         char3 = chars[2]  # Rift with char1 = 50, char2 = 20
-        
+
         proj1 = build_projection(state, char1.character_id)
         proj2 = build_projection(state, char2.character_id)
         proj3 = build_projection(state, char3.character_id)
-        
+
         # Char1 has no rift entries
         assert len(proj1.rift_levels) == 0
-        
+
         # Char2 has rift with char1
         assert char1.character_id in proj2.rift_levels
         assert proj2.rift_levels[char1.character_id] == RiftLevel.ALLIED  # 30 <= 40
         # Char2 should NOT have rift with char3 (char2 doesn't track char3)
         assert char3.character_id not in proj2.rift_levels
-        
+
         # Char3 has rift with char1 and char2
         assert char1.character_id in proj3.rift_levels
         assert char2.character_id in proj3.rift_levels
@@ -704,19 +696,19 @@ class TestRiftAndTrustIsolation:
         char1 = chars[0]  # No trust entries
         char2 = chars[1]  # Trust char1 = 70
         char3 = chars[2]  # Trust char1 = 50, char2 = 80
-        
+
         proj1 = build_projection(state, char1.character_id)
         proj2 = build_projection(state, char2.character_id)
         proj3 = build_projection(state, char3.character_id)
-        
+
         # Char1 has no trust entries
         assert len(proj1.trust_levels) == 0
-        
+
         # Char2 has trust with char1
         assert char1.character_id in proj2.trust_levels
         assert proj2.trust_levels[char1.character_id] == TrustLevel.STRONG  # 70 >= 70
         assert char3.character_id not in proj2.trust_levels
-        
+
         # Char3 has trust with char1 and char2
         assert char1.character_id in proj3.trust_levels
         assert char2.character_id in proj3.trust_levels
@@ -731,7 +723,7 @@ class TestSanityIsolation:
         """Characters see their own sanity, not others'."""
         state = create_split_party_state()
         chars = list(state.characters.values())
-        
+
         for char in chars:
             proj = build_projection(state, char.character_id)
             assert proj.sanity["sanity_value"] == char.sanity
@@ -741,11 +733,11 @@ class TestSanityIsolation:
         """Different characters have different sanity levels in projections."""
         state = create_split_party_state()
         chars = list(state.characters.values())
-        
+
         proj1 = build_projection(state, chars[0].character_id)  # 85 = STABLE
         proj2 = build_projection(state, chars[1].character_id)  # 60 = SHAKEN
         proj3 = build_projection(state, chars[2].character_id)  # 40 = FRAGILE
-        
+
         assert proj1.sanity["sanity_level"] == SanityLevel.STABLE
         assert proj2.sanity["sanity_level"] == SanityLevel.SHAKEN
         assert proj3.sanity["sanity_level"] == SanityLevel.FRAGILE
@@ -757,13 +749,14 @@ class TestCommunicationLogIsolation:
     def test_communication_log_only_includes_sent_received_witnessed(self):
         """Character's communication log only has messages they sent, received, or witnessed."""
         state = create_split_party_state()
-        
+
         # Add communication events
         from backend.engine.models.events import CommunicationEvent
+
         chars = list(state.characters.values())
         char1 = chars[0]  # In lobby
         char2 = chars[1]  # In dining room
-        
+
         comm1 = CommunicationEvent(
             session_id=state.session_id,
             trace_id=state.event_log[0].trace_id if state.event_log else new_trace_id(),
@@ -776,7 +769,7 @@ class TestCommunicationLogIsolation:
             degraded=False,
             witness_ids=[char1.character_id, char2.character_id],
         )
-        
+
         comm2 = CommunicationEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -789,15 +782,15 @@ class TestCommunicationLogIsolation:
             degraded=False,
             witness_ids=[char1.character_id, char2.character_id],
         )
-        
+
         state = state.model_copy(update={"event_log": state.event_log + [comm1, comm2]})
-        
+
         # Char1's log
         proj1 = build_projection(state, char1.character_id)
         directions1 = {c["direction"] for c in proj1.communication_log}
         assert "sent" in directions1
         assert "received" in directions1
-        
+
         # Char2's log
         proj2 = build_projection(state, char2.character_id)
         directions2 = {c["direction"] for c in proj2.communication_log}
@@ -811,7 +804,7 @@ class TestProjectionLeakValidation:
     def test_clean_projection_passes_validation(self):
         """All projections in split-party state pass leak validation."""
         state = create_split_party_state()
-        
+
         for char_id in state.characters:
             proj = build_projection(state, char_id)
             leaks = validate_projection_no_leaks(proj, state, char_id)
@@ -821,11 +814,12 @@ class TestProjectionLeakValidation:
         """Validation would catch props from other rooms."""
         state = create_split_party_state()
         char1 = list(state.characters.values())[0]
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         # Manually add a prop from another room to simulate a leak
         from backend.engine.models.state import Prop
+
         leaked_prop = Prop(
             prop_id=new_prop_id(),
             prop_type=PropType.LEDGER,
@@ -833,11 +827,12 @@ class TestProjectionLeakValidation:
             description="This shouldn't be visible",
             room_id=list(state.rooms.keys())[2],  # Basement room
         )
-        
+
         # Create a projection with the leaked prop
         from dataclasses import replace
+
         proj_with_leak = replace(proj, visible_props=list(proj.visible_props) + [leaked_prop])
-        
+
         leaks = validate_projection_no_leaks(proj_with_leak, state, char1.character_id)
         assert len(leaks) > 0
         assert any("not in same room" in leak for leak in leaks)
@@ -846,18 +841,25 @@ class TestProjectionLeakValidation:
         """Validation catches hidden truth in known_entities."""
         state = create_split_party_state()
         char1 = list(state.characters.values())[0]
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         # Manually add hidden truth to known_entities
         from dataclasses import replace
-        proj_with_leak = replace(proj, known_entities=list(proj.known_entities) + [{
-            "fact_id": "lore_core_hidden",
-            "title": "The Entity's True Nature",
-            "content": "The hotel IS the entity - a memetic parasite",
-            "category": "entity",
-        }])
-        
+
+        proj_with_leak = replace(
+            proj,
+            known_entities=list(proj.known_entities)
+            + [
+                {
+                    "fact_id": "lore_core_hidden",
+                    "title": "The Entity's True Nature",
+                    "content": "The hotel IS the entity - a memetic parasite",
+                    "category": "entity",
+                }
+            ],
+        )
+
         leaks = validate_projection_no_leaks(proj_with_leak, state, char1.character_id)
         assert len(leaks) > 0
         assert any("Hidden world truth" in leak for leak in leaks)
@@ -866,14 +868,17 @@ class TestProjectionLeakValidation:
         """Validation catches rift levels for unknown characters."""
         state = create_split_party_state()
         char1 = list(state.characters.values())[0]
-        
+
         proj = build_projection(state, char1.character_id)
-        
+
         # Manually add rift for unknown character
         from dataclasses import replace
+
         fake_char_id = new_character_id()
-        proj_with_leak = replace(proj, rift_levels={**proj.rift_levels, fake_char_id: RiftLevel.NEUTRAL})
-        
+        proj_with_leak = replace(
+            proj, rift_levels={**proj.rift_levels, fake_char_id: RiftLevel.NEUTRAL}
+        )
+
         leaks = validate_projection_no_leaks(proj_with_leak, state, char1.character_id)
         assert len(leaks) > 0
         assert any("unknown target" in leak for leak in leaks)
@@ -885,20 +890,22 @@ class TestNPCKnowledgeIsolation:
     def test_npc_projection_only_shows_own_knowledge_slice(self):
         """NPC projection only includes their knowledge slice, not all facts."""
         state = create_split_party_state()
-        
+
         # Add an NPC with limited knowledge slice
         npc_char_id = new_character_id()
         npc_id = new_npc_id()
         slice_id = new_npc_id()  # Using NPCId for KnowledgeSliceId
-        
+
         npc_sheet = CharacterSheet(
             character_id=npc_char_id,
             name="The Caretaker",
             archetype="staff",
-            location=Location(zone_id=list(state.zones.keys())[0], room_id=list(state.rooms.keys())[0]),
+            location=Location(
+                zone_id=list(state.zones.keys())[0], room_id=list(state.rooms.keys())[0]
+            ),
             sanity=100,
         )
-        
+
         knowledge_slice = KnowledgeSlice(
             slice_id=slice_id,
             name="Staff Knowledge",
@@ -906,7 +913,7 @@ class TestNPCKnowledgeIsolation:
             lore_fact_ids={list(state.lore_facts.keys())[0]},  # Only TIER_0 fact
             belief_mode="correct",
         )
-        
+
         npc = NPC(
             npc_id=npc_id,
             character_id=npc_char_id,
@@ -918,15 +925,17 @@ class TestNPCKnowledgeIsolation:
             motivation="Protect the hotel's secrets",
             fear="The entity in the basement",
         )
-        
-        state = state.model_copy(update={
-            "characters": {**state.characters, npc_char_id: npc_sheet},
-            "npcs": {npc_id: npc_sheet},
-        })
-        
+
+        state = state.model_copy(
+            update={
+                "characters": {**state.characters, npc_char_id: npc_sheet},
+                "npcs": {npc_id: npc_sheet},
+            }
+        )
+
         # NPC projection should only show their knowledge slice facts
         proj = build_projection(state, npc_char_id)
-        
+
         # NPC in lobby should see lobby props
         for prop in proj.visible_props:
             assert prop.room_id == npc_sheet.location.room_id or prop.carrier_id == npc_char_id
@@ -938,9 +947,9 @@ class TestAllProjectionsPassValidation:
     def test_all_characters_pass_leak_validation(self):
         """Every character's projection passes leak validation."""
         state = create_split_party_state()
-        
+
         projections = build_projections_for_all_characters(state)
-        
+
         for char_id, proj in projections.items():
             leaks = validate_projection_no_leaks(proj, state, char_id)
             assert len(leaks) == 0, f"Character {char_id} has leaks: {leaks}"

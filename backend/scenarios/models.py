@@ -5,8 +5,9 @@ Pure Pydantic models - no framework imports, no I/O, no LLM calls.
 
 from __future__ import annotations
 
-from typing import Any, Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import Any
+
+from pydantic import BaseModel, Field
 
 from backend.engine.models.ids import (
     CharacterId,
@@ -24,7 +25,6 @@ from backend.engine.models.state import (
     PropType,
     RoomCondition,
 )
-
 
 # =============================================================================
 # World Truth
@@ -101,10 +101,10 @@ class PropDef(BaseModel):
     prop_type: PropType
     name: str
     description: str
-    room_id: Optional[RoomId] = None
+    room_id: RoomId | None = None
     is_portable: bool = True
     is_consumable: bool = False
-    uses_remaining: Optional[int] = None
+    uses_remaining: int | None = None
     state: dict[str, Any] = Field(default_factory=dict)
     lore_fact_ids: list[LoreFactId] = Field(default_factory=list)
     custom_data: dict[str, Any] = Field(default_factory=dict)

@@ -2,77 +2,60 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime
 from uuid import uuid4
 
 import pytest
 
+from backend.engine.events import (
+    EventLog,
+    create_initial_state,
+    fold_events,
+    replay_from_log,
+)
 from backend.engine.models import (
-    SessionId,
     CharacterId,
+    Location,
+    LoreTier,
     PlayerId,
+    RoomCondition,
     RoomId,
-    ZoneId,
-    EventId,
+    SessionId,
     TraceId,
-    new_session_id,
+    WorldTruth,
+    ZoneId,
     new_character_id,
     new_player_id,
     new_room_id,
-    new_zone_id,
-    new_event_id,
+    new_session_id,
     new_trace_id,
-    LoreTier,
-    WorldTruth,
-    Location,
-    RoomCondition,
-    PropType,
-    Hazard,
-    SanityLevel,
-    RiftLevel,
-    TrustLevel,
-)
-from backend.engine.models.state import (
-    GameState,
-    Zone,
-    Room,
-    Prop,
-    CharacterSheet,
-    HotelActorState,
-    StormTimeline,
-    ClockState,
-    InventoryItem,
-    KnowledgeSet,
-    FalseBelief,
-    JournalEntry,
-)
-from backend.engine.events import (
-    EventLog,
-    fold_events,
-    replay_from_log,
-    create_initial_state,
+    new_zone_id,
 )
 from backend.engine.models.events import (
-    SessionStartEvent,
-    RoundStartEvent,
-    MoveEvent,
-    SanityEvent,
-    RiftEvent,
-    KnowledgeGainedEvent,
+    ClockTickEvent,
+    EventType,
     FalseBeliefFormedEvent,
     HotelActionEvent,
-    WhisperEvent,
-    LockDoorEvent,
-    StormAdvanceEvent,
-    NightAdvanceEvent,
-    ClockTickEvent,
-    JournalWriteEvent,
     JournalReadEvent,
+    JournalWriteEvent,
+    KnowledgeGainedEvent,
+    LockDoorEvent,
+    MoveEvent,
+    NightAdvanceEvent,
     RevelationEvent,
+    RiftEvent,
+    RoundStartEvent,
+    SanityEvent,
+    SessionStartEvent,
+    StormAdvanceEvent,
     TierCrossingEvent,
-    EventType,
-    create_event,
+)
+from backend.engine.models.state import (
+    CharacterSheet,
+    ClockState,
+    GameState,
+    Room,
+    StormTimeline,
+    Zone,
 )
 
 
@@ -102,7 +85,7 @@ class TestEventLog:
                 trace_id=new_trace_id(),
             )
             log = log.append(event)
-        
+
         events = log.get_events(since_round=2)
         assert len(events) == 3
         assert all(e.round_number >= 2 for e in events)
@@ -110,10 +93,18 @@ class TestEventLog:
     def test_get_events_by_type(self):
         log = EventLog()
         session_id = new_session_id()
-        log = log.append(RoundStartEvent(session_id=session_id, round_number=0, trace_id=new_trace_id()))
-        log = log.append(RoundStartEvent(session_id=session_id, round_number=1, trace_id=new_trace_id()))
-        log = log.append(SessionStartEvent(session_id=session_id, scenario_id="test", player_character_map={}, round_number=0))
-        
+        log = log.append(
+            RoundStartEvent(session_id=session_id, round_number=0, trace_id=new_trace_id())
+        )
+        log = log.append(
+            RoundStartEvent(session_id=session_id, round_number=1, trace_id=new_trace_id())
+        )
+        log = log.append(
+            SessionStartEvent(
+                session_id=session_id, scenario_id="test", player_character_map={}, round_number=0
+            )
+        )
+
         round_events = log.get_events_by_type(EventType.ROUND_START)
         assert len(round_events) == 2
 
@@ -121,7 +112,9 @@ class TestEventLog:
         log = EventLog()
         session_id = new_session_id()
         assert log.get_latest_round() == 0
-        log = log.append(RoundStartEvent(session_id=session_id, round_number=5, trace_id=new_trace_id()))
+        log = log.append(
+            RoundStartEvent(session_id=session_id, round_number=5, trace_id=new_trace_id())
+        )
         assert log.get_latest_round() == 5
 
 
@@ -135,20 +128,20 @@ class TestFoldEvents:
         player_id = new_player_id()
         room_id = new_room_id()
         zone_id = new_zone_id()
-        
+
         world_truth = WorldTruth(
             entity_nature="Test entity",
             entity_goal="Test goal",
             lake_role="Test lake",
         )
-        
+
         zone = Zone(
             zone_id=zone_id,
             name="Test Zone",
             description="Test",
             room_ids=[room_id],
         )
-        
+
         room = Room(
             room_id=room_id,
             zone_id=zone_id,
@@ -156,7 +149,7 @@ class TestFoldEvents:
             description="Test",
             condition=RoomCondition.PRISTINE,
         )
-        
+
         char = CharacterSheet(
             character_id=char_id,
             player_id=player_id,
@@ -164,7 +157,7 @@ class TestFoldEvents:
             archetype="caretaker",
             location=Location(zone_id=zone_id, room_id=room_id),
         )
-        
+
         return GameState(
             session_id=session_id,
             scenario_id="test",
@@ -181,14 +174,14 @@ class TestFoldEvents:
         session_id = state.session_id
         player_id = new_player_id()
         char_id = new_character_id()
-        
+
         event = SessionStartEvent(
             session_id=session_id,
             scenario_id="test_scenario",
             player_character_map={player_id: char_id},
             round_number=0,
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.scenario_id == "test_scenario"
         assert new_state.player_character_map == {player_id: char_id}
@@ -200,7 +193,7 @@ class TestFoldEvents:
             round_number=3,
             trace_id=new_trace_id(),
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.round_number == 3
 
@@ -209,7 +202,7 @@ class TestFoldEvents:
         char_id = list(state.characters.keys())[0]
         zone_id = list(state.zones.keys())[0]
         dest_room_id = new_room_id()
-        
+
         # Add new room to state
         new_room = Room(
             room_id=dest_room_id,
@@ -219,7 +212,7 @@ class TestFoldEvents:
             condition=RoomCondition.PRISTINE,
         )
         state = state.model_copy(update={"rooms": {**state.rooms, dest_room_id: new_room}})
-        
+
         event = MoveEvent(
             session_id=state.session_id,
             actor_id=char_id,
@@ -230,7 +223,7 @@ class TestFoldEvents:
             action_type="move",
             target_id=str(dest_room_id),
         )
-        
+
         new_state = fold_events((event,), state)
         char = new_state.characters[char_id]
         assert char.location.room_id == dest_room_id
@@ -239,7 +232,7 @@ class TestFoldEvents:
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
         original_sanity = state.characters[char_id].sanity
-        
+
         event = SanityEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -249,14 +242,14 @@ class TestFoldEvents:
             current_sanity=original_sanity - 10,
             cause="Test horror",
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.characters[char_id].sanity == original_sanity - 10
 
     def test_fold_sanity_clamped_at_zero(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        
+
         event = SanityEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -266,7 +259,7 @@ class TestFoldEvents:
             current_sanity=0,
             cause="Overwhelming horror",
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.characters[char_id].sanity == 0
 
@@ -274,7 +267,7 @@ class TestFoldEvents:
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
         target_id = new_character_id()
-        
+
         event = RiftEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -285,7 +278,7 @@ class TestFoldEvents:
             current_rift=50,
             cause="Betrayal",
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.characters[char_id].rift[target_id] == 50
 
@@ -293,7 +286,7 @@ class TestFoldEvents:
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
         lore_fact_id = "lore_fact_1"
-        
+
         event = KnowledgeGainedEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -303,14 +296,14 @@ class TestFoldEvents:
             source="examine",
             tier=LoreTier.TIER_1,
         )
-        
+
         new_state = fold_events((event,), state)
         assert lore_fact_id in new_state.characters[char_id].knowledge.known_lore_facts
 
     def test_fold_false_belief_formed(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        
+
         event = FalseBeliefFormedEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -320,7 +313,7 @@ class TestFoldEvents:
             source="whisper",
             related_lore_fact=None,
         )
-        
+
         new_state = fold_events((event,), state)
         beliefs = new_state.characters[char_id].knowledge.false_beliefs
         assert len(beliefs) == 1
@@ -328,7 +321,7 @@ class TestFoldEvents:
 
     def test_fold_hotel_action(self):
         state = self.create_minimal_state()
-        
+
         event = HotelActionEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -337,7 +330,7 @@ class TestFoldEvents:
             activity_points_spent=2,
             remaining_activity_points=8,
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.hotel.activity_points == 8
         assert new_state.hotel.total_activity_spent == 2
@@ -347,7 +340,7 @@ class TestFoldEvents:
     def test_fold_lock_door(self):
         state = self.create_minimal_state()
         room_id = list(state.rooms.keys())[0]
-        
+
         event = LockDoorEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -359,13 +352,13 @@ class TestFoldEvents:
             locked=True,
             door_description="Heavy iron lock engages",
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.rooms[room_id].is_locked is True
 
     def test_fold_storm_advance(self):
         state = self.create_minimal_state()
-        
+
         event = StormAdvanceEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -374,13 +367,13 @@ class TestFoldEvents:
             new_stage=2,
             effects=["phone_lines_cut", "visibility_low"],
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.storm.current_stage == 2
 
     def test_fold_night_advance(self):
         state = self.create_minimal_state()
-        
+
         event = NightAdvanceEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -389,7 +382,7 @@ class TestFoldEvents:
             new_night=2,
             hotel_activity_reset=15,
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.night == 2
         assert new_state.hotel.activity_points == 15
@@ -398,8 +391,10 @@ class TestFoldEvents:
     def test_fold_clock_tick(self):
         state = self.create_minimal_state()
         clock_name = "test_clock"
-        state = state.model_copy(update={"clocks": {clock_name: ClockState(name=clock_name, value=5, max_value=10)}})
-        
+        state = state.model_copy(
+            update={"clocks": {clock_name: ClockState(name=clock_name, value=5, max_value=10)}}
+        )
+
         event = ClockTickEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -408,7 +403,7 @@ class TestFoldEvents:
             old_value=5,
             new_value=6,
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.clocks[clock_name].value == 6
 
@@ -417,7 +412,7 @@ class TestFoldEvents:
         char_id = list(state.characters.keys())[0]
         entry_id = "journal_1"
         room_id = list(state.rooms.keys())[0]
-        
+
         event = JournalWriteEvent(
             session_id=state.session_id,
             author_id=char_id,
@@ -428,7 +423,7 @@ class TestFoldEvents:
             location=room_id,
             is_private=True,
         )
-        
+
         new_state = fold_events((event,), state)
         assert entry_id in new_state.all_journal_entries
         assert len(new_state.characters[char_id].journal_entries) == 1
@@ -438,7 +433,7 @@ class TestFoldEvents:
         char_id = list(state.characters.keys())[0]
         entry_id = "journal_1"
         room_id = list(state.rooms.keys())[0]
-        
+
         # First write
         write_event = JournalWriteEvent(
             session_id=state.session_id,
@@ -451,7 +446,7 @@ class TestFoldEvents:
             is_private=True,
         )
         state = fold_events((write_event,), state)
-        
+
         # Then read
         read_event = JournalReadEvent(
             session_id=state.session_id,
@@ -464,14 +459,14 @@ class TestFoldEvents:
             false_beliefs_gained=[],
         )
         new_state = fold_events((read_event,), state)
-        
+
         assert char_id in new_state.all_journal_entries[entry_id].discovered_by
 
     def test_fold_revelation(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
         lore_fact_id = "lore_fact_tier1"
-        
+
         event = RevelationEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -483,7 +478,7 @@ class TestFoldEvents:
             sanity_cost=5,
             rift_cost=0,
         )
-        
+
         new_state = fold_events((event,), state)
         assert lore_fact_id in new_state.characters[char_id].knowledge.known_lore_facts
         assert new_state.characters[char_id].knowledge.revealed_tiers.get(1) is True
@@ -491,7 +486,7 @@ class TestFoldEvents:
     def test_fold_tier_crossing(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        
+
         event = TierCrossingEvent(
             session_id=state.session_id,
             character_id=char_id,
@@ -501,7 +496,7 @@ class TestFoldEvents:
             to_tier=LoreTier.TIER_1,
             crossing_cost_paid=True,
         )
-        
+
         new_state = fold_events((event,), state)
         assert new_state.characters[char_id].knowledge.revealed_tiers.get(1) is True
 
@@ -518,16 +513,28 @@ class TestReplayDeterminism:
         room_id2 = RoomId("room-" + str(uuid4()))
         zone_id = ZoneId("zone-" + str(uuid4()))
         trace_id = TraceId("trace-" + str(uuid4()))
-        
+
         world_truth = WorldTruth(
             entity_nature="Test",
             entity_goal="Test",
             lake_role="Test",
         )
-        
+
         zone = Zone(zone_id=zone_id, name="Test", description="Test", room_ids=[room_id1, room_id2])
-        room1 = Room(room_id=room_id1, zone_id=zone_id, name="Room1", description="Test", condition=RoomCondition.PRISTINE)
-        room2 = Room(room_id=room_id2, zone_id=zone_id, name="Room2", description="Test", condition=RoomCondition.PRISTINE)
+        room1 = Room(
+            room_id=room_id1,
+            zone_id=zone_id,
+            name="Room1",
+            description="Test",
+            condition=RoomCondition.PRISTINE,
+        )
+        room2 = Room(
+            room_id=room_id2,
+            zone_id=zone_id,
+            name="Room2",
+            description="Test",
+            condition=RoomCondition.PRISTINE,
+        )
         char = CharacterSheet(
             character_id=char_id,
             player_id=player_id,
@@ -535,7 +542,7 @@ class TestReplayDeterminism:
             archetype="caretaker",
             location=Location(zone_id=zone_id, room_id=room_id1),
         )
-        
+
         initial_state = GameState(
             session_id=session_id,
             scenario_id="test",
@@ -546,7 +553,7 @@ class TestReplayDeterminism:
             player_character_map={player_id: char_id},
             storm=StormTimeline(),
         )
-        
+
         events = [
             SessionStartEvent(
                 session_id=session_id,
@@ -580,10 +587,10 @@ class TestReplayDeterminism:
     def test_replay_equality(self):
         """Same events -> identical state (byte-for-byte via JSON)."""
         events, initial_state = self.create_test_events()
-        
+
         state1 = fold_events(events, initial_state)
         state2 = fold_events(events, initial_state)
-        
+
         # Compare JSON serialization for byte-identical check
         json1 = state1.model_dump_json()
         json2 = state2.model_dump_json()
@@ -592,10 +599,10 @@ class TestReplayDeterminism:
     def test_replay_from_log_equality(self):
         """replay_from_log produces same result as fold_events."""
         events, initial_state = self.create_test_events()
-        
+
         state1 = fold_events(events, initial_state)
         state2 = replay_from_log(events)
-        
+
         # They should be equivalent (session_id may differ if not in events)
         assert state1.round_number == state2.round_number
         assert state1.scenario_id == state2.scenario_id
@@ -603,13 +610,13 @@ class TestReplayDeterminism:
     def test_event_order_matters(self):
         """Different event order produces different state."""
         events, initial_state = self.create_test_events()
-        
+
         # Reorder events: apply sanity change before move
         reordered = (events[0], events[3], events[1], events[2])
-        
+
         state1 = fold_events(events, initial_state)
         state2 = fold_events(reordered, initial_state)
-        
+
         # States should differ - sanity should be applied at different times relative to move
         # Both should end with same sanity (95), but the event log order differs
         # The key point is that fold_events is deterministic for a given order
@@ -631,9 +638,15 @@ class TestCreateInitialState:
         room_id = new_room_id()
         char_id = new_character_id()
         player_id = new_player_id()
-        
+
         zone = Zone(zone_id=zone_id, name="Test", description="Test", room_ids=[room_id])
-        room = Room(room_id=room_id, zone_id=zone_id, name="Test", description="Test", condition=RoomCondition.PRISTINE)
+        room = Room(
+            room_id=room_id,
+            zone_id=zone_id,
+            name="Test",
+            description="Test",
+            condition=RoomCondition.PRISTINE,
+        )
         char = CharacterSheet(
             character_id=char_id,
             player_id=player_id,
@@ -641,9 +654,9 @@ class TestCreateInitialState:
             archetype="caretaker",
             location=Location(zone_id=zone_id, room_id=room_id),
         )
-        
+
         from backend.engine.models.lore import RevelationDAG
-        
+
         state, event_log = create_initial_state(
             session_id=session_id,
             scenario_id=scenario_id,
@@ -659,7 +672,7 @@ class TestCreateInitialState:
             lore_facts={},
             revelation_dag=RevelationDAG(),
         )
-        
+
         assert state.session_id == session_id
         assert state.scenario_id == scenario_id
         assert len(event_log) == 1

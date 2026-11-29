@@ -7,7 +7,6 @@ from enum import Enum
 from typing import NewType
 from uuid import uuid4
 
-
 # Core identifier types
 SessionId = NewType("SessionId", str)
 CharacterId = NewType("CharacterId", str)

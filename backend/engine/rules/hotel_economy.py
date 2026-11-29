@@ -7,34 +7,28 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models import (
+    ActionType,
+    CharacterId,
+    CharacterSheet,
     GameState,
     HotelActorState,
     ZoneId,
-    CharacterSheet,
-    CharacterId,
-    ActionType,
-    EngineError,
-    PreconditionError,
 )
 from ..models.events import (
     HotelActivityChangeEvent,
-    HotelActionEvent,
-    SessionId,
-    TraceId,
     new_trace_id,
-    EventType,
 )
 
 
 @dataclass(frozen=True, slots=True)
 class ActivitySpendResult:
     """Result of spending activity points."""
+
     success: bool
     remaining_points: int
-    event: Optional[HotelActivityChangeEvent] = None
+    event: HotelActivityChangeEvent | None = None
 
 
 # Base action costs for hotel
@@ -67,16 +61,16 @@ def spend_activity_points(
     state: GameState,
     amount: int,
     cause: str,
-    zone_id: Optional[ZoneId] = None,
+    zone_id: ZoneId | None = None,
     round_number: int = 0,
 ) -> ActivitySpendResult:
     """
     Spend hotel activity points.
-    
+
     Returns ActivitySpendResult with success status and generated event.
     """
     hotel = state.hotel
-    
+
     if hotel.activity_points < amount:
         return ActivitySpendResult(
             success=False,
@@ -85,7 +79,7 @@ def spend_activity_points(
 
     new_points = hotel.activity_points - amount
     new_total_spent = hotel.total_activity_spent + amount
-    
+
     # Update zone activity if specified
     new_zone_activity = dict(hotel.activity_level_by_zone)
     if zone_id:
@@ -123,19 +117,19 @@ def reset_hotel_activity(
 ) -> tuple[int, HotelActivityChangeEvent]:
     """
     Reset hotel activity points for a new night.
-    
+
     Returns (new_activity_points, event).
     """
     hotel = state.hotel
-    
+
     # Base activity points scale with night
     base_points = 10 + (night - 1) * 2  # 10, 12, 14, 16, 18, 20, 22
     max_points = min(30, base_points)  # Cap at 30
-    
+
     # Add tension-based bonus
     tension_bonus = hotel.tension_level // 10
     new_points = min(max_points, base_points + tension_bonus)
-    
+
     # Reset zone activity levels (they decay overnight)
     new_zone_activity = {}
     for zone_id, level in hotel.activity_level_by_zone.items():
@@ -164,16 +158,21 @@ def calculate_action_cost(
     action_type: ActionType,
     state: GameState,
     actor: CharacterSheet,
-    target_zone: Optional[ZoneId] = None,
+    target_zone: ZoneId | None = None,
 ) -> int:
     """
     Calculate the hotel activity cost (or gain) for an action.
-    
+
     For hotel actions: returns cost (positive).
     For player actions: returns hotel activity gain (positive = hotel gains points).
     """
     # Hotel actions
-    if action_type in (ActionType.WHISPER, ActionType.SHOW_THING, ActionType.LOCK_DOOR, ActionType.CORRUPT_ECHO):
+    if action_type in (
+        ActionType.WHISPER,
+        ActionType.SHOW_THING,
+        ActionType.LOCK_DOOR,
+        ActionType.CORRUPT_ECHO,
+    ):
         return HOTEL_ACTION_COSTS.get(action_type.value, 1)
 
     # Player actions generate hotel activity
@@ -183,13 +182,15 @@ def calculate_action_cost(
 def apply_hotel_action_cost(
     state: GameState,
     action_type: ActionType,
-    zone_id: Optional[ZoneId],
+    zone_id: ZoneId | None,
     round_number: int,
-) -> Optional[HotelActivityChangeEvent]:
+) -> HotelActivityChangeEvent | None:
     """Apply hotel action cost and return event if successful."""
     cost = calculate_action_cost(action_type, state, None, zone_id)
     if cost > 0:
-        result = spend_activity_points(state, cost, f"hotel_{action_type.value}", zone_id, round_number)
+        result = spend_activity_points(
+            state, cost, f"hotel_{action_type.value}", zone_id, round_number
+        )
         return result.event
     return None
 
@@ -199,14 +200,14 @@ def apply_player_action_hotel_gain(
     action_type: ActionType,
     actor: CharacterSheet,
     round_number: int,
-) -> Optional[HotelActivityChangeEvent]:
+) -> HotelActivityChangeEvent | None:
     """Apply hotel activity gain from player action and return event."""
     gain = calculate_action_cost(action_type, state, actor)
     if gain > 0:
         zone_id = actor.location.zone_id
         current_zone_activity = state.hotel.activity_level_by_zone.get(zone_id, 0)
         new_zone_activity = min(100, current_zone_activity + gain * 5)
-        
+
         event = HotelActivityChangeEvent(
             session_id=state.session_id,
             trace_id=new_trace_id(),
@@ -223,7 +224,7 @@ def apply_player_action_hotel_gain(
 def get_tension_pacing(state: GameState) -> dict:
     """
     Get tension pacing info for hotel behavior.
-    
+
     Returns dict with tension level, preferred targets, and action history.
     """
     hotel = state.hotel
@@ -244,7 +245,7 @@ def update_tension(
 ) -> HotelActorState:
     """Update hotel tension level."""
     new_tension = max(0, min(100, state.hotel.tension_level + delta))
-    
+
     return state.hotel.model_copy(
         update={
             "tension_level": new_tension,
@@ -256,10 +257,10 @@ def update_tension(
 def select_hotel_target(
     state: GameState,
     exclude_ids: list[CharacterId] = None,
-) -> Optional[CharacterId]:
+) -> CharacterId | None:
     """
     Select a target for hotel action based on tension pacing.
-    
+
     Prefers characters with:
     - High hotel interest (low sanity, high rift, in active zones)
     - Not recently targeted
@@ -267,41 +268,41 @@ def select_hotel_target(
     """
     exclude = set(exclude_ids or [])
     candidates = []
-    
+
     for char in state.characters.values():
         if char.character_id in exclude:
             continue
-        
+
         # Calculate target priority
         priority = 0
-        
+
         # Low sanity = higher priority
         if char.sanity < 40:
             priority += 30
         elif char.sanity < 60:
             priority += 15
-        
+
         # High rift with others = higher priority
         avg_rift = sum(char.rift.values()) / max(1, len(char.rift))
         if avg_rift > 60:
             priority += 20
         elif avg_rift > 40:
             priority += 10
-        
+
         # In high activity zone = higher priority
         zone_activity = state.hotel.activity_level_by_zone.get(char.location.zone_id, 0)
         priority += zone_activity // 5
-        
+
         # Not recently targeted
         recent_targets = state.hotel.preferred_targets[-3:] if state.hotel.preferred_targets else []
         if char.character_id not in recent_targets:
             priority += 10
-        
+
         candidates.append((priority, char.character_id))
-    
+
     if not candidates:
         return None
-    
+
     # Sort by priority (highest first) and pick top
     candidates.sort(reverse=True, key=lambda x: x[0])
     return candidates[0][1]
@@ -310,46 +311,52 @@ def select_hotel_target(
 def get_available_hotel_actions(state: GameState) -> list[dict]:
     """
     Get list of hotel actions that can be afforded.
-    
+
     Returns list of action dicts with cost and requirements.
     """
     available = []
     points = state.hotel.activity_points
-    
+
     for action, cost in HOTEL_ACTION_COSTS.items():
         if points >= cost:
-            available.append({
-                "action": action,
-                "cost": cost,
-                "affordable": True,
-            })
+            available.append(
+                {
+                    "action": action,
+                    "cost": cost,
+                    "affordable": True,
+                }
+            )
         else:
-            available.append({
-                "action": action,
-                "cost": cost,
-                "affordable": False,
-            })
-    
+            available.append(
+                {
+                    "action": action,
+                    "cost": cost,
+                    "affordable": False,
+                }
+            )
+
     return available
 
 
-def calculate_night_activity_pool(night: int, tension_level: int, scenario_difficulty: str = "normal") -> int:
+def calculate_night_activity_pool(
+    night: int, tension_level: int, scenario_difficulty: str = "normal"
+) -> int:
     """
     Calculate the hotel's activity point pool for a given night.
-    
+
     Base progression: Night 1=10, Night 2=12, Night 3=14, etc.
     Difficulty modifiers: easy=-2, normal=0, hard=+2, nightmare=+4
     Tension bonus: tension_level // 10
     """
     base = 10 + (night - 1) * 2
-    
+
     difficulty_mod = {
         "easy": -2,
         "normal": 0,
         "hard": 2,
         "nightmare": 4,
     }.get(scenario_difficulty, 0)
-    
+
     tension_bonus = tension_level // 10
-    
+
     return min(30, base + difficulty_mod + tension_bonus)

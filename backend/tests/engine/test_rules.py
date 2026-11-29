@@ -4,85 +4,66 @@ from __future__ import annotations
 
 import pytest
 
+from backend.engine.apply import apply_action
+from backend.engine.events import fold_events
 from backend.engine.models import (
-    SessionId,
-    CharacterId,
-    PlayerId,
-    RoomId,
-    ZoneId,
-    PropId,
-    NPCId,
-    LoreFactId,
-    EventId,
-    TraceId,
     ActionType,
+    Location,
+    LoreFactId,
+    LoreTier,
+    PropType,
+    RiftLevel,
+    RoomCondition,
+    SanityLevel,
     ValidatedExamineAction,
     WorldTruth,
-    Location,
-    RoomCondition,
-    PropType,
-    Hazard,
-    SanityLevel,
-    RiftLevel,
-    TrustLevel,
-    LoreTier,
-    new_session_id,
     new_character_id,
     new_player_id,
-    new_room_id,
-    new_zone_id,
     new_prop_id,
-    new_npc_id,
-    new_lore_fact_id,
-    new_event_id,
-    new_trace_id,
+    new_room_id,
+    new_session_id,
+    new_zone_id,
 )
-from backend.engine.models.state import (
-    GameState,
-    Zone,
-    Room,
-    Prop,
-    CharacterSheet,
-    HotelActorState,
-    StormTimeline,
-    ClockState,
-    InventoryItem,
-    KnowledgeSet,
-    FalseBelief,
-    JournalEntry,
-)
-from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
-from backend.engine.events import fold_events
 from backend.engine.models.events import RiftEvent
-from backend.engine.apply import apply_action
+from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
+from backend.engine.models.state import (
+    CharacterSheet,
+    ClockState,
+    GameState,
+    HotelActorState,
+    KnowledgeSet,
+    Prop,
+    Room,
+    StormTimeline,
+    Zone,
+)
 from backend.engine.rules import (
-    evaluate_revelations,
-    get_revealable_facts,
-    check_tier_crossing,
-    apply_tier_crossing_cost,
-    apply_sanity_cost,
-    apply_rift_change,
-    inject_false_belief,
-    check_sanity_thresholds,
-    get_sanity_level,
-    spend_activity_points,
-    reset_hotel_activity,
-    get_hotel_activity_for_zone,
-    can_spend_activity_points,
-    calculate_action_cost,
-    tick_clocks,
-    advance_storm,
     advance_night,
-    get_storm_effects,
-    get_night_effects,
-    resolve_communication,
-    get_phone_line_status,
-    get_intercom_status,
+    advance_storm,
+    apply_rift_change,
+    apply_sanity_cost,
+    apply_tier_crossing_cost,
+    calculate_action_cost,
     calculate_degradation,
+    can_spend_activity_points,
+    check_sanity_thresholds,
+    check_tier_crossing,
     determine_witnesses,
+    evaluate_revelations,
+    get_intercom_status,
+    get_night_effects,
+    get_phone_line_status,
+    get_revealable_facts,
+    get_sanity_level,
+    get_storm_effects,
+    inject_false_belief,
+    reset_hotel_activity,
+    resolve_communication,
+    spend_activity_points,
+    tick_clocks,
 )
 from backend.engine.rules.revelation import RevelationResult
-from backend.engine.rules.sanity_rift import SanityResult, RiftResult
+from backend.engine.rules.sanity_rift import RiftResult, SanityResult
 
 
 def create_test_state() -> GameState:
@@ -165,7 +146,7 @@ def create_test_state() -> GameState:
     dag = RevelationDAG()
     dag.add_fact(lore_fact)
     dag.add_fact(lore_fact2)
-    
+
     # Add tier crossing cost
     dag.tier_crossing_costs[(LoreTier.TIER_0, LoreTier.TIER_1)] = TierCrossingCost(
         from_tier=LoreTier.TIER_0,
@@ -204,20 +185,24 @@ class TestRevelationRules:
             archetype="historian",
             location=actor.location,
         )
-        actor = actor.model_copy(update={
-            "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")}),
-            "rift": {},
-        })
+        actor = actor.model_copy(
+            update={
+                "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")}),
+                "rift": {},
+            }
+        )
         fact = state.lore_facts[LoreFactId("lore_2")].model_copy(
             update={"rift_cost": 7, "tier": LoreTier.TIER_0}
         )
         dag = state.revelation_dag
         dag.nodes[LoreFactId("lore_2")] = fact
-        state = state.model_copy(update={
-            "characters": {actor_id: actor, target_id: target},
-            "lore_facts": {**state.lore_facts, LoreFactId("lore_2"): fact},
-            "revelation_dag": dag,
-        })
+        state = state.model_copy(
+            update={
+                "characters": {actor_id: actor, target_id: target},
+                "lore_facts": {**state.lore_facts, LoreFactId("lore_2"): fact},
+                "revelation_dag": dag,
+            }
+        )
 
         events = apply_action(
             ValidatedExamineAction(actor_id=actor_id, target_id=actor.location.room_id),
@@ -234,7 +219,7 @@ class TestRevelationRules:
     def test_get_revealable_facts_no_prereqs(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         revealable = get_revealable_facts(char, state)
         assert LoreFactId("lore_1") in revealable
         assert LoreFactId("lore_2") not in revealable  # Has prerequisite
@@ -242,23 +227,25 @@ class TestRevelationRules:
     def test_get_revealable_facts_with_prereqs_met(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         # Give character the prerequisite fact
-        char = char.model_copy(update={
-            "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")})
-        })
+        char = char.model_copy(
+            update={"knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")})}
+        )
         state = state.model_copy(update={"characters": {char.character_id: char}})
-        
+
         revealable = get_revealable_facts(char, state)
         assert LoreFactId("lore_2") in revealable
 
     def test_tier_crossing_rift_cost_creates_relationship_when_none_exists(self):
         state = create_test_state()
         actor_id = next(iter(state.characters))
-        actor = state.characters[actor_id].model_copy(update={
-            "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")}),
-            "rift": {},
-        })
+        actor = state.characters[actor_id].model_copy(
+            update={
+                "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")}),
+                "rift": {},
+            }
+        )
         target_id = new_character_id()
         target = CharacterSheet(
             character_id=target_id,
@@ -267,9 +254,11 @@ class TestRevelationRules:
             archetype="historian",
             location=actor.location,
         )
-        state = state.model_copy(update={
-            "characters": {actor_id: actor, target_id: target},
-        })
+        state = state.model_copy(
+            update={
+                "characters": {actor_id: actor, target_id: target},
+            }
+        )
 
         events = apply_action(
             ValidatedExamineAction(actor_id=actor_id, target_id=actor.location.room_id),
@@ -286,13 +275,13 @@ class TestRevelationRules:
     def test_evaluate_revelations_returns_result(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         # Give character the prerequisite fact
-        char = char.model_copy(update={
-            "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")})
-        })
+        char = char.model_copy(
+            update={"knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")})}
+        )
         state = state.model_copy(update={"characters": {char.character_id: char}})
-        
+
         result = evaluate_revelations(char, state, "examine")
         assert isinstance(result, RevelationResult)
         assert LoreFactId("lore_2") in result.newly_revealable
@@ -302,15 +291,15 @@ class TestRevelationRules:
     def test_check_tier_crossing(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         # No tier crossed yet
         crossings = check_tier_crossing(char, LoreTier.TIER_0)
         assert len(crossings) == 0
-        
+
         # Crossing to tier 1
         crossings = check_tier_crossing(char, LoreTier.TIER_1)
         assert (LoreTier.TIER_0, LoreTier.TIER_1) in crossings
-        
+
         # Crossing to tier 2 (skips tier 1)
         crossings = check_tier_crossing(char, LoreTier.TIER_2)
         assert (LoreTier.TIER_0, LoreTier.TIER_1) in crossings
@@ -319,7 +308,7 @@ class TestRevelationRules:
     def test_apply_tier_crossing_cost(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         sanity_cost, rift_cost = apply_tier_crossing_cost(
             char, LoreTier.TIER_0, LoreTier.TIER_1, state.revelation_dag
         )
@@ -333,7 +322,7 @@ class TestSanityRiftRules:
     def test_apply_sanity_cost_loss(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         result = apply_sanity_cost(char, -10, "horror", state, 1)
         assert isinstance(result, SanityResult)
         assert result.new_sanity == 90
@@ -345,7 +334,7 @@ class TestSanityRiftRules:
     def test_apply_sanity_cost_clamped_at_zero(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         result = apply_sanity_cost(char, -200, "overwhelming", state, 1)
         assert result.new_sanity == 0
         assert result.new_level == SanityLevel.SHATTERED
@@ -353,7 +342,7 @@ class TestSanityRiftRules:
     def test_apply_sanity_cost_level_change(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         # Drop from STABLE (100) to SHAKEN (60)
         result = apply_sanity_cost(char, -45, "terror", state, 1)
         assert result.new_sanity == 55
@@ -365,7 +354,7 @@ class TestSanityRiftRules:
         state = create_test_state()
         char = list(state.characters.values())[0]
         target_id = new_character_id()
-        
+
         result = apply_rift_change(char, target_id, 20, "betrayal", state, 1)
         assert isinstance(result, RiftResult)
         assert result.new_rift == 20
@@ -377,11 +366,11 @@ class TestSanityRiftRules:
         state = create_test_state()
         char = list(state.characters.values())[0]
         target_id = new_character_id()
-        
+
         # Set initial rift
         char = char.model_copy(update={"rift": {target_id: 50}})
         state = state.model_copy(update={"characters": {char.character_id: char}})
-        
+
         result = apply_rift_change(char, target_id, -20, "reconciliation", state, 1)
         assert result.new_rift == 30
         assert result.old_level == RiftLevel.NEUTRAL
@@ -391,10 +380,8 @@ class TestSanityRiftRules:
     def test_inject_false_belief(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
-        event = inject_false_belief(
-            char, "The hotel loves me", "whisper", state, 1
-        )
+
+        event = inject_false_belief(char, "The hotel loves me", "whisper", state, 1)
         assert event.event_type.value == "false_belief_formed"
         assert event.belief_content == "The hotel loves me"
         assert event.source == "whisper"
@@ -402,10 +389,10 @@ class TestSanityRiftRules:
     def test_check_sanity_thresholds(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         effects = check_sanity_thresholds(char, state)
         assert "heightened_anxiety" not in effects  # Stable
-        
+
         char = char.model_copy(update={"sanity": 55})
         state = state.model_copy(update={"characters": {char.character_id: char}})
         effects = check_sanity_thresholds(char, state)
@@ -426,10 +413,10 @@ class TestHotelEconomyRules:
     def test_spend_activity_points_success(self):
         state = create_test_state()
         # Give hotel some activity points
-        state = state.model_copy(update={
-            "hotel": HotelActorState(activity_points=10, max_activity_points=10)
-        })
-        
+        state = state.model_copy(
+            update={"hotel": HotelActorState(activity_points=10, max_activity_points=10)}
+        )
+
         result = spend_activity_points(state, 3, "whisper", round_number=1)
         assert result.success is True
         assert result.remaining_points == 7
@@ -439,10 +426,10 @@ class TestHotelEconomyRules:
 
     def test_spend_activity_points_insufficient(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "hotel": HotelActorState(activity_points=2, max_activity_points=10)
-        })
-        
+        state = state.model_copy(
+            update={"hotel": HotelActorState(activity_points=2, max_activity_points=10)}
+        )
+
         result = spend_activity_points(state, 5, "show_thing", round_number=1)
         assert result.success is False
         assert result.remaining_points == 2
@@ -450,24 +437,26 @@ class TestHotelEconomyRules:
 
     def test_can_spend_activity_points(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "hotel": HotelActorState(activity_points=5, max_activity_points=10)
-        })
-        
+        state = state.model_copy(
+            update={"hotel": HotelActorState(activity_points=5, max_activity_points=10)}
+        )
+
         assert can_spend_activity_points(state, 3) is True
         assert can_spend_activity_points(state, 6) is False
 
     def test_reset_hotel_activity(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "hotel": HotelActorState(
-                activity_points=0,
-                max_activity_points=10,
-                tension_level=30,
-                activity_level_by_zone={list(state.zones.keys())[0]: 50}
-            )
-        })
-        
+        state = state.model_copy(
+            update={
+                "hotel": HotelActorState(
+                    activity_points=0,
+                    max_activity_points=10,
+                    tension_level=30,
+                    activity_level_by_zone={list(state.zones.keys())[0]: 50},
+                )
+            }
+        )
+
         new_points, event = reset_hotel_activity(state, 2, round_number=1)
         assert new_points > 0  # Night 2 gives base 12 + tension bonus
         assert event.new_level == new_points
@@ -476,13 +465,13 @@ class TestHotelEconomyRules:
     def test_calculate_action_cost(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        
+
         # Hotel actions cost points
         assert calculate_action_cost(ActionType.WHISPER, state, char) == 1
         assert calculate_action_cost(ActionType.SHOW_THING, state, char) == 2
         assert calculate_action_cost(ActionType.LOCK_DOOR, state, char) == 1
         assert calculate_action_cost(ActionType.CORRUPT_ECHO, state, char) == 3
-        
+
         # Player actions give hotel points
         assert calculate_action_cost(ActionType.EXAMINE, state, char) == 1
         assert calculate_action_cost(ActionType.SHOUT, state, char) == 1
@@ -495,7 +484,7 @@ class TestClockRules:
 
     def test_advance_storm(self):
         state = create_test_state()
-        
+
         result = advance_storm(state, 1)
         assert result.old_stage == 0
         assert result.new_stage == 1
@@ -527,10 +516,8 @@ class TestClockRules:
 
     def test_advance_storm_max_stage(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "storm": StormTimeline(current_stage=4, max_stage=4)
-        })
-        
+        state = state.model_copy(update={"storm": StormTimeline(current_stage=4, max_stage=4)})
+
         result = advance_storm(state, 1)
         assert result.old_stage == 4
         assert result.new_stage == 4
@@ -544,7 +531,7 @@ class TestClockRules:
 
     def test_advance_night(self):
         state = create_test_state()
-        
+
         result = advance_night(state, 1)
         assert result.old_night == 1
         assert result.new_night == 2
@@ -555,23 +542,22 @@ class TestClockRules:
         effects = get_night_effects(1)
         assert effects["hotel_activity_base"] == 10
         assert effects["special"] == "orientation"
-        
+
         effects = get_night_effects(7)
         assert effects["special"] == "final_night"
 
     def test_tick_clocks(self):
         state = create_test_state()
-        state = state.model_copy(update={
-            "clocks": {
-                "test_clock": ClockState(name="test_clock", value=5, max_value=10)
-            }
-        })
-        
+        state = state.model_copy(
+            update={"clocks": {"test_clock": ClockState(name="test_clock", value=5, max_value=10)}}
+        )
+
         result = tick_clocks(state, 1)
         assert len(result.events) >= 1  # At least clock tick
         # Find clock tick event
         clock_events = [
-            event for event in result.events
+            event
+            for event in result.events
             if event.event_type.value == "clock_tick" and event.clock_name == "test_clock"
         ]
         assert len(clock_events) == 1
@@ -586,7 +572,7 @@ class TestCommunicationRules:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -596,7 +582,7 @@ class TestCommunicationRules:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         result = resolve_communication(state, char1, "talk", str(char2_id), "Hello", 1)
         assert len(result.events) > 0
         assert char2_id in result.witnesses
@@ -607,7 +593,7 @@ class TestCommunicationRules:
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
         room_id2 = list(state.rooms.keys())[1]
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -617,7 +603,7 @@ class TestCommunicationRules:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         result = resolve_communication(state, char1, "shout", "", "HELLO!", 1)
         assert len(result.events) > 0
         assert char2_id in result.witnesses  # Adjacent room hears shout
@@ -626,7 +612,7 @@ class TestCommunicationRules:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -636,12 +622,12 @@ class TestCommunicationRules:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         # Advance storm to cut phone lines
-        state = state.model_copy(update={
-            "storm": state.storm.model_copy(update={"current_stage": 2})
-        })
-        
+        state = state.model_copy(
+            update={"storm": state.storm.model_copy(update={"current_stage": 2})}
+        )
+
         result = resolve_communication(state, char1, "phone", str(char2_id), "Hello", 1)
         assert result.degraded is True
         assert result.degraded_reason == "phone_lines_down"
@@ -652,14 +638,14 @@ class TestCommunicationRules:
 
     def test_get_phone_line_status(self):
         state = create_test_state()
-        
+
         status = get_phone_line_status(state)
         assert status["functional"] is True
         assert status["reason"] == "normal"
-        
-        state = state.model_copy(update={
-            "storm": state.storm.model_copy(update={"current_stage": 2})
-        })
+
+        state = state.model_copy(
+            update={"storm": state.storm.model_copy(update={"current_stage": 2})}
+        )
         status = get_phone_line_status(state)
         assert status["functional"] is False
         assert status["reason"] == "storm_damage"
@@ -667,30 +653,30 @@ class TestCommunicationRules:
     def test_get_intercom_status(self):
         state = create_test_state()
         zone_id = list(state.zones.keys())[0]
-        
+
         status = get_intercom_status(state, zone_id)
         assert status["functional"] is True
         assert status["reason"] == "normal"
-        
-        state = state.model_copy(update={
-            "hotel": state.hotel.model_copy(update={
-                "activity_level_by_zone": {zone_id: 80}
-            })
-        })
+
+        state = state.model_copy(
+            update={
+                "hotel": state.hotel.model_copy(update={"activity_level_by_zone": {zone_id: 80}})
+            }
+        )
         status = get_intercom_status(state, zone_id)
         assert status["functional"] is False
         assert status["reason"] == "hotel_corruption"
 
     def test_calculate_degradation(self):
         state = create_test_state()
-        
+
         degraded, reason = calculate_degradation(state, "phone")
         assert degraded is False
         assert reason is None
-        
-        state = state.model_copy(update={
-            "storm": state.storm.model_copy(update={"current_stage": 2})
-        })
+
+        state = state.model_copy(
+            update={"storm": state.storm.model_copy(update={"current_stage": 2})}
+        )
         degraded, reason = calculate_degradation(state, "phone")
         assert degraded is True
         assert reason == "storm_damage"
@@ -699,7 +685,7 @@ class TestCommunicationRules:
         state = create_test_state()
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -709,7 +695,7 @@ class TestCommunicationRules:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         witnesses = determine_witnesses(state, char1, "talk")
         assert char2_id in witnesses
 
@@ -718,7 +704,7 @@ class TestCommunicationRules:
         char1 = list(state.characters.values())[0]
         char2_id = new_character_id()
         room_id2 = list(state.rooms.keys())[1]
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=new_player_id(),
@@ -728,7 +714,7 @@ class TestCommunicationRules:
             sanity=100,
         )
         state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
-        
+
         witnesses = determine_witnesses(state, char1, "shout")
         assert char2_id in witnesses
 

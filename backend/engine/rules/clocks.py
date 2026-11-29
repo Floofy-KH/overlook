@@ -7,33 +7,25 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models import (
-    GameState,
-    StormTimeline,
     ClockState,
-    ZoneId,
-    SessionId,
-    TraceId,
-    CharacterId,
-    EngineError,
-    PreconditionError,
+    GameState,
 )
 from ..models.events import (
     ClockTickEvent,
-    StormAdvanceEvent,
-    NightAdvanceEvent,
-    HotelActivityChangeEvent,
     EventType,
+    NightAdvanceEvent,
+    StormAdvanceEvent,
     new_trace_id,
 )
-from .hotel_economy import reset_hotel_activity, get_hotel_activity_for_zone
+from .hotel_economy import reset_hotel_activity
 
 
 @dataclass(frozen=True, slots=True)
 class ClockTickResult:
     """Result of ticking clocks."""
+
     events: list
     storm_advanced: bool
     night_advanced: bool
@@ -42,6 +34,7 @@ class ClockTickResult:
 @dataclass(frozen=True, slots=True)
 class StormAdvanceResult:
     """Result of storm advancement."""
+
     old_stage: int
     new_stage: int
     effects: list[str]
@@ -51,6 +44,7 @@ class StormAdvanceResult:
 @dataclass(frozen=True, slots=True)
 class NightAdvanceResult:
     """Result of night advancement."""
+
     old_night: int
     new_night: int
     hotel_activity_reset: int
@@ -63,7 +57,7 @@ def tick_clocks(
 ) -> ClockTickResult:
     """
     Advance all active clocks by one round.
-    
+
     Returns ClockTickResult with all generated events.
     """
     events = []
@@ -80,7 +74,7 @@ def tick_clocks(
         if clock.is_active and clock.value < clock.max_value:
             old_value = clock.value
             new_value = min(clock.max_value, clock.value + clock.tick_rate)
-            
+
             if new_value != old_value:
                 event = ClockTickEvent(
                     session_id=state.session_id,
@@ -119,7 +113,7 @@ def _tick_storm_clock(
     by the stage advance, which resets the per-stage counter during event folding.
     """
     storm = state.storm
-    
+
     if storm.current_stage >= storm.max_stage:
         return []  # Already at max stage
 
@@ -146,7 +140,7 @@ def advance_storm(
 ) -> StormAdvanceResult:
     """
     Advance storm by one stage.
-    
+
     Storm stages:
     0 = Clear
     1 = Approaching (wind howls, pressure drops)
@@ -156,13 +150,13 @@ def advance_storm(
     """
     old_stage = state.storm.current_stage
     new_stage = min(state.storm.max_stage, old_stage + 1)
-    
+
     if new_stage == old_stage:
         return StormAdvanceResult(old_stage, new_stage, [], None)
 
     # Get stage effects
     effects = get_storm_effects(new_stage)
-    
+
     # Create event
     event = StormAdvanceEvent(
         session_id=state.session_id,
@@ -206,18 +200,18 @@ def advance_night(
 ) -> NightAdvanceResult:
     """
     Advance to the next night.
-    
+
     Resets round counter, hotel activity pool, and applies night effects.
     """
     old_night = state.night
     new_night = min(state.max_nights, old_night + 1)
-    
+
     if new_night == old_night:
         return NightAdvanceResult(old_night, new_night, 0, None)
 
     # Calculate new hotel activity pool
     hotel_activity_reset, activity_event = reset_hotel_activity(state, new_night, round_number)
-    
+
     # Create night advance event
     event = NightAdvanceEvent(
         session_id=state.session_id,
@@ -307,18 +301,18 @@ def set_clock_value(
     clock_name: str,
     value: int,
     round_number: int,
-) -> Optional[ClockTickEvent]:
+) -> ClockTickEvent | None:
     """Set a clock to a specific value, generating a tick event if changed."""
     if clock_name not in state.clocks:
         return None
-    
+
     clock = state.clocks[clock_name]
     if clock.value == value:
         return None
-    
+
     old_value = clock.value
     new_value = max(0, min(clock.max_value, value))
-    
+
     return ClockTickEvent(
         session_id=state.session_id,
         trace_id=new_trace_id(),
@@ -356,7 +350,9 @@ def get_all_clock_states(state: GameState) -> dict[str, dict]:
     result["storm"] = {
         "stage": state.storm.current_stage,
         "max_stage": state.storm.max_stage,
-        "progress": state.storm.current_stage / state.storm.max_stage if state.storm.max_stage > 0 else 0,
+        "progress": state.storm.current_stage / state.storm.max_stage
+        if state.storm.max_stage > 0
+        else 0,
         "description": get_storm_stage_description(state.storm.current_stage),
         "effects": get_storm_effects(state.storm.current_stage),
     }

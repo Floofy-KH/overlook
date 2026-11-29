@@ -6,24 +6,15 @@ These functions build individual components of a CharacterProjection.
 
 from __future__ import annotations
 
-from typing import Optional
-
 from backend.engine.models import (
-    GameState,
-    CharacterSheet,
     CharacterId,
-    RoomId,
-    ZoneId,
+    CharacterSheet,
+    GameState,
     Prop,
-    LoreFact,
-    FalseBelief,
-    LoreFactId,
-    SanityLevel,
     RiftLevel,
+    RoomId,
     TrustLevel,
-    Room,
-    Zone,
-    PropType,
+    ZoneId,
 )
 from backend.engine.rules.revelation import get_revealable_facts
 
@@ -32,7 +23,7 @@ def build_location_projection(state: GameState, character: CharacterSheet) -> di
     """Build location component of projection."""
     room = state.get_room(character.location.room_id)
     zone = state.get_zone(character.location.zone_id) if room else None
-    
+
     adjacent_room_ids = []
     if room:
         adjacent_room_ids = list(room.connected_room_ids.values())
@@ -40,7 +31,10 @@ def build_location_projection(state: GameState, character: CharacterSheet) -> di
     visited_room_ids = {character.location.room_id}
     room_visit_path = []
     for event in state.event_log:
-        if getattr(event, "actor_id", None) != character.character_id or event.event_type.value != "move":
+        if (
+            getattr(event, "actor_id", None) != character.character_id
+            or event.event_type.value != "move"
+        ):
             continue
         from_room = getattr(event, "from_room", None)
         to_room = getattr(event, "to_room", None)
@@ -62,7 +56,7 @@ def build_location_projection(state: GameState, character: CharacterSheet) -> di
         room_visit_path = [character.location.room_id]
     elif room_visit_path[-1] != character.location.room_id:
         room_visit_path.append(character.location.room_id)
-    
+
     return {
         "room_id": character.location.room_id,
         "zone_id": character.location.zone_id,
@@ -92,7 +86,7 @@ def build_visible_characters(state: GameState, character: CharacterSheet) -> lis
 
 def build_visible_npcs(state: GameState, character: CharacterSheet) -> list[CharacterSheet]:
     """Get NPCs visible to character (in same room only).
-    
+
     NPCs are stored in state.npcs as CharacterSheets.
     """
     visible = []
@@ -104,75 +98,83 @@ def build_visible_npcs(state: GameState, character: CharacterSheet) -> list[Char
 
 def build_known_facts(state: GameState, character: CharacterSheet) -> list[dict]:
     """Build known facts including false beliefs.
-    
-    Returns list of dicts with: fact_id, title, content, tier, category, 
+
+    Returns list of dicts with: fact_id, title, content, tier, category,
     is_false_belief (bool), source.
     """
     facts = []
-    
+
     # True known lore facts
     for fact_id in character.knowledge.known_lore_facts:
         fact = state.lore_facts.get(fact_id)
         if fact:
-            facts.append({
-                "fact_id": fact_id,
-                "title": fact.title,
-                "content": fact.content,
-                "tier": fact.tier,
-                "category": fact.category,
-                "is_false_belief": False,
-                "source": "direct",
-            })
-    
+            facts.append(
+                {
+                    "fact_id": fact_id,
+                    "title": fact.title,
+                    "content": fact.content,
+                    "tier": fact.tier,
+                    "category": fact.category,
+                    "is_false_belief": False,
+                    "source": "direct",
+                }
+            )
+
     # False beliefs
     for fb in character.knowledge.false_beliefs:
-        facts.append({
-            "fact_id": fb.belief_id,
-            "title": "False Belief",
-            "content": fb.content,
-            "tier": 0,
-            "category": "false_belief",
-            "is_false_belief": True,
-            "source": fb.source,
-        })
-    
+        facts.append(
+            {
+                "fact_id": fb.belief_id,
+                "title": "False Belief",
+                "content": fb.content,
+                "tier": 0,
+                "category": "false_belief",
+                "is_false_belief": True,
+                "source": fb.source,
+            }
+        )
+
     # Hearsay
     for fact_id, source_id in character.knowledge.hearsay.items():
         fact = state.lore_facts.get(fact_id)
         source_char = state.get_character(source_id)
         if fact and fact_id not in character.knowledge.known_lore_facts:
-            facts.append({
-                "fact_id": fact_id,
-                "title": fact.title,
-                "content": fact.content,
-                "tier": fact.tier,
-                "category": fact.category,
-                "is_false_belief": False,
-                "source": f"hearsay from {source_char.name if source_char else 'unknown'}",
-            })
-    
+            facts.append(
+                {
+                    "fact_id": fact_id,
+                    "title": fact.title,
+                    "content": fact.content,
+                    "tier": fact.tier,
+                    "category": fact.category,
+                    "is_false_belief": False,
+                    "source": f"hearsay from {source_char.name if source_char else 'unknown'}",
+                }
+            )
+
     return facts
 
 
 def build_known_entities(state: GameState, character: CharacterSheet) -> list[dict]:
     """Build world truth facts revealed to this character.
-    
+
     Only includes facts that are marked as revealed to this character.
     Never includes hidden world_truth directly.
     """
     entities = []
-    
+
     # Check for revealed entity-related lore facts (tier 3 / hidden truth)
     for fact_id in character.knowledge.known_lore_facts:
         fact = state.lore_facts.get(fact_id)
         if fact and fact.is_hidden_truth:
-            entities.append({
-                "fact_id": fact_id,
-                "title": fact.title,
-                "content": fact.content,
-                "category": fact.category,
-            })
-    
+            entities.append(
+                {
+                    "fact_id": fact_id,
+                    "title": fact.title,
+                    "content": fact.content,
+                    "category": fact.category,
+                }
+            )
+
     return entities
 
 
@@ -253,17 +255,21 @@ def build_action_history(state: GameState, character: CharacterSheet, limit: int
             action_type = "talk"
         if not action_type:
             continue
-        actions.append({
-            "event_type": event.event_type.value,
-            "action_type": action_type,
-            "round_number": event.round_number,
-            "elaboration": getattr(event, "elaboration", ""),
-            "target_id": getattr(event, "target_id", None),
-        })
+        actions.append(
+            {
+                "event_type": event.event_type.value,
+                "action_type": action_type,
+                "round_number": event.round_number,
+                "elaboration": getattr(event, "elaboration", ""),
+                "target_id": getattr(event, "target_id", None),
+            }
+        )
     return list(reversed(actions))  # Chronological order
 
 
-def build_communication_log(state: GameState, character: CharacterSheet, round_number: int) -> list[dict]:
+def build_communication_log(
+    state: GameState, character: CharacterSheet, round_number: int
+) -> list[dict]:
     """Get communication messages this character sent/received/witnessed this round."""
     comm_log = []
     for event in state.event_log:
@@ -271,62 +277,73 @@ def build_communication_log(state: GameState, character: CharacterSheet, round_n
             continue
         if event.event_type.value != "communication":
             continue
-        
+
         comm_event = event
         from_id = comm_event.from_id
         to_ids = comm_event.to_ids
-        
+
         # Character sent this
         if from_id == character.character_id:
-            comm_log.append({
-                "direction": "sent",
-                "channel": comm_event.channel,
-                "content": comm_event.content,
-                "to_ids": [str(tid) for tid in to_ids],
-                "delivered": comm_event.delivered,
-                "degraded": comm_event.degraded,
-            })
+            comm_log.append(
+                {
+                    "direction": "sent",
+                    "channel": comm_event.channel,
+                    "content": comm_event.content,
+                    "to_ids": [str(tid) for tid in to_ids],
+                    "delivered": comm_event.delivered,
+                    "degraded": comm_event.degraded,
+                }
+            )
         # Character received this
         elif character.character_id in to_ids:
-            comm_log.append({
-                "direction": "received",
-                "channel": comm_event.channel,
-                "content": comm_event.content,
-                "from_id": str(from_id),
-                "delivered": comm_event.delivered,
-                "degraded": comm_event.degraded,
-            })
+            comm_log.append(
+                {
+                    "direction": "received",
+                    "channel": comm_event.channel,
+                    "content": comm_event.content,
+                    "from_id": str(from_id),
+                    "delivered": comm_event.delivered,
+                    "degraded": comm_event.degraded,
+                }
+            )
         # Character witnessed this (in same room for talk/shout)
-        elif comm_event.channel in ("talk", "shout") and character.character_id in comm_event.witness_ids:
-            comm_log.append({
-                "direction": "witnessed",
-                "channel": comm_event.channel,
-                "content": comm_event.content,
-                "from_id": str(from_id),
-                "to_ids": [str(tid) for tid in to_ids],
-                "delivered": comm_event.delivered,
-                "degraded": comm_event.degraded,
-            })
-    
+        elif (
+            comm_event.channel in ("talk", "shout")
+            and character.character_id in comm_event.witness_ids
+        ):
+            comm_log.append(
+                {
+                    "direction": "witnessed",
+                    "channel": comm_event.channel,
+                    "content": comm_event.content,
+                    "from_id": str(from_id),
+                    "to_ids": [str(tid) for tid in to_ids],
+                    "delivered": comm_event.delivered,
+                    "degraded": comm_event.degraded,
+                }
+            )
+
     return comm_log
 
 
 def build_pending_revelations(state: GameState, character: CharacterSheet) -> list[dict]:
     """Get facts whose prerequisites are met but not yet revealed to this character."""
     revealable = get_revealable_facts(character, state)
-    
+
     pending = []
     for fact_id in revealable:
         fact = state.lore_facts.get(fact_id)
         if fact:
-            pending.append({
-                "fact_id": fact_id,
-                "title": fact.title,
-                "tier": fact.tier,
-                "category": fact.category,
-                "prerequisites_met": True,
-            })
-    
+            pending.append(
+                {
+                    "fact_id": fact_id,
+                    "title": fact.title,
+                    "tier": fact.tier,
+                    "category": fact.category,
+                    "prerequisites_met": True,
+                }
+            )
+
     return pending
 
 
@@ -338,7 +355,7 @@ def build_adjacent_room_ids(state: GameState, character: CharacterSheet) -> list
     return list(room.connected_room_ids.values())
 
 
-def build_room_details(state: GameState, room_id: RoomId) -> Optional[dict]:
+def build_room_details(state: GameState, room_id: RoomId) -> dict | None:
     """Get room details for projection."""
     room = state.get_room(room_id)
     if not room:
@@ -353,7 +370,7 @@ def build_room_details(state: GameState, room_id: RoomId) -> Optional[dict]:
     }
 
 
-def build_zone_details(state: GameState, zone_id: ZoneId) -> Optional[dict]:
+def build_zone_details(state: GameState, zone_id: ZoneId) -> dict | None:
     """Get zone details for projection."""
     zone = state.get_zone(zone_id)
     if not zone:

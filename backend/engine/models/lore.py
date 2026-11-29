@@ -6,15 +6,12 @@ Each tier crossing has declared costs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from enum import Enum
-from typing import Annotated, Any, Callable, Optional
-from uuid import uuid4
+from typing import Any
 
-from pydantic import BaseModel, Field, field_serializer, field_validator
+from pydantic import BaseModel, Field, field_serializer
 
-from .ids import LoreFactId, KnowledgeSliceId, LoreTier, new_lore_fact_id, new_knowledge_slice_id
-
+from .ids import KnowledgeSliceId, LoreFactId, LoreTier, new_knowledge_slice_id, new_lore_fact_id
 
 # =============================================================================
 # Lore Fact
@@ -31,10 +28,16 @@ class LoreFact(BaseModel):
     category: str  # "hotel", "lake", "entity", "history", "mechanics", "weakness"
 
     # Revelation conditions (ALL must be met)
-    prerequisites: list[LoreFactId] = Field(default_factory=list)  # Other facts that must be known first
-    location_requirements: list[str] = Field(default_factory=list)  # Room/zone IDs where this can be revealed
+    prerequisites: list[LoreFactId] = Field(
+        default_factory=list
+    )  # Other facts that must be known first
+    location_requirements: list[str] = Field(
+        default_factory=list
+    )  # Room/zone IDs where this can be revealed
     action_triggers: list[str] = Field(default_factory=list)  # Action types that can trigger this
-    time_requirements: dict[str, Any] = Field(default_factory=dict)  # e.g., {"night": 3, "storm_stage": 2}
+    time_requirements: dict[str, Any] = Field(
+        default_factory=dict
+    )  # e.g., {"night": 3, "storm_stage": 2}
     hotel_activity_requirement: int = 0  # Minimum hotel activity in zone
     witness_requirements: list[str] = Field(default_factory=list)  # Specific NPCs or conditions
 
@@ -82,7 +85,7 @@ class RevelationCondition(BaseModel):
     operator: ConditionOperator
     fact_path: str  # Path in game state to evaluate (e.g., "storm.current_stage", "character.knowledge.known_lore_facts")
     value: Any  # Value to compare against
-    subconditions: list["RevelationCondition"] = Field(default_factory=list)  # For ALL_OF/ANY_OF
+    subconditions: list[RevelationCondition] = Field(default_factory=list)  # For ALL_OF/ANY_OF
 
     model_config = {"frozen": True}
 
@@ -121,7 +124,7 @@ class SanityCost(BaseModel):
 
     amount: int
     cause: str
-    lore_fact_id: Optional[LoreFactId] = None
+    lore_fact_id: LoreFactId | None = None
     is_tier_crossing: bool = False
 
     model_config = {"frozen": True}
@@ -133,7 +136,7 @@ class RiftCost(BaseModel):
     amount: int
     target_character_id: str
     cause: str
-    lore_fact_id: Optional[LoreFactId] = None
+    lore_fact_id: LoreFactId | None = None
     is_tier_crossing: bool = False
 
     model_config = {"frozen": True}
@@ -173,13 +176,19 @@ class RevelationDAG(BaseModel):
     """
 
     nodes: dict[LoreFactId, LoreFact] = Field(default_factory=dict)
-    edges: dict[LoreFactId, set[LoreFactId]] = Field(default_factory=dict)  # fact_id -> set of prerequisite fact_ids
-    tier_crossing_costs: dict[str, TierCrossingCost] = Field(default_factory=dict)  # "from_tier,to_tier" -> cost
+    edges: dict[LoreFactId, set[LoreFactId]] = Field(
+        default_factory=dict
+    )  # fact_id -> set of prerequisite fact_ids
+    tier_crossing_costs: dict[str, TierCrossingCost] = Field(
+        default_factory=dict
+    )  # "from_tier,to_tier" -> cost
 
     model_config = {"frozen": False}
 
     @field_serializer("tier_crossing_costs")
-    def serialize_tier_cost_keys(self, costs: dict[Any, TierCrossingCost]) -> dict[str, TierCrossingCost]:
+    def serialize_tier_cost_keys(
+        self, costs: dict[Any, TierCrossingCost]
+    ) -> dict[str, TierCrossingCost]:
         """Serialize legacy tuple keys as stable JSON-safe tier-pair keys."""
         return {
             f"{key[0].value},{key[1].value}" if isinstance(key, tuple) else key: cost
@@ -247,7 +256,9 @@ class RevelationDAG(BaseModel):
                 revealable.append(fact_id)
         return revealable
 
-    def get_tier_crossing_cost(self, from_tier: LoreTier, to_tier: LoreTier) -> Optional[TierCrossingCost]:
+    def get_tier_crossing_cost(
+        self, from_tier: LoreTier, to_tier: LoreTier
+    ) -> TierCrossingCost | None:
         """Get cost for crossing tiers."""
         # Try string key first (new format), then tuple key (old format)
         str_key = f"{from_tier.value},{to_tier.value}"

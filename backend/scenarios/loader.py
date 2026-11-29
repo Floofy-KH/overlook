@@ -5,14 +5,12 @@ Pure Python - no framework imports, no I/O beyond file reading.
 
 from __future__ import annotations
 
-import yaml
 from pathlib import Path
-from typing import Any, Optional
+
+import yaml
 
 from backend.engine.models.ids import (
     CharacterId,
-    JournalId,
-    KnowledgeSliceId,
     LoreFactId,
     NPCId,
     PlayerId,
@@ -20,8 +18,6 @@ from backend.engine.models.ids import (
     RoomId,
     SessionId,
     ZoneId,
-    new_character_id,
-    new_journal_id,
     new_session_id,
 )
 from backend.engine.models.lore import (
@@ -32,41 +28,23 @@ from backend.engine.models.lore import (
 from backend.engine.models.state import (
     CharacterSheet,
     GameState,
-    Hazard,
     HotelActorState,
     InventoryItem,
     KnowledgeSet,
     Location,
     LoreTier,
-    NPCId as NPCIdType,
     Prop,
-    PropType,
     Room,
-    RoomCondition,
-    SanityLevel,
     StormTimeline,
-    TrustLevel,
-    WorldTruth as EngineWorldTruth,
     Zone,
+)
+from backend.engine.models.state import (
+    WorldTruth as EngineWorldTruth,
 )
 
 from .models import (
-    CharacterDef,
-    EndingDef,
-    HotelEconomyDef,
-    KnowledgeSliceDef,
-    LoreFactDef,
-    NPCDef,
-    PropDef,
-    RevelationDAGDef,
-    RoomDef,
     Scenario,
-    StormStageDef,
-    StormTimelineDef,
-    WorldTruth,
-    ZoneDef,
 )
-
 
 # =============================================================================
 # YAML Loading
@@ -75,7 +53,7 @@ from .models import (
 
 def load_scenario(path: str | Path) -> Scenario:
     """Load scenario from YAML file into Pydantic model."""
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
     return Scenario(**data)
 
@@ -85,7 +63,7 @@ def load_scenario(path: str | Path) -> Scenario:
 # =============================================================================
 
 
-def initialize_state(scenario: Scenario, session_id: Optional[SessionId] = None) -> GameState:
+def initialize_state(scenario: Scenario, session_id: SessionId | None = None) -> GameState:
     """Build initial GameState from scenario definition.
 
     Resolves all cross-references:
@@ -193,7 +171,17 @@ def initialize_state(scenario: Scenario, session_id: Optional[SessionId] = None)
                 base_rift_cost=cost_data.get("base_rift_cost", 0),
                 npc_defection_chance=cost_data.get("npc_defection_chance", 0.0),
                 safe_zones_lost=cost_data.get("safe_zones_lost", []),
-                custom_effects={k: v for k, v in cost_data.items() if k not in ["base_sanity_cost", "base_rift_cost", "npc_defection_chance", "safe_zones_lost"]},
+                custom_effects={
+                    k: v
+                    for k, v in cost_data.items()
+                    if k
+                    not in [
+                        "base_sanity_cost",
+                        "base_rift_cost",
+                        "npc_defection_chance",
+                        "safe_zones_lost",
+                    ]
+                },
             )
 
     # Validate DAG
@@ -239,7 +227,9 @@ def initialize_state(scenario: Scenario, session_id: Optional[SessionId] = None)
         )
 
         # Get knowledge slice for this NPC
-        slice_def = next((ks for ks in scenario.knowledge_slices if ks.slice_id == npc_def.knowledge_slice), None)
+        slice_def = next(
+            (ks for ks in scenario.knowledge_slices if ks.slice_id == npc_def.knowledge_slice), None
+        )
         known_facts = set(slice_def.lore_fact_ids) if slice_def else set()
 
         # Build knowledge with belief mode
@@ -281,7 +271,9 @@ def initialize_state(scenario: Scenario, session_id: Optional[SessionId] = None)
 
     storm = StormTimeline(
         current_stage=0,
-        max_stage=max(scenario.storm_timeline.stages.keys()) if scenario.storm_timeline.stages else 4,
+        max_stage=max(scenario.storm_timeline.stages.keys())
+        if scenario.storm_timeline.stages
+        else 4,
         stage_descriptions=stage_descriptions,
         stage_effects=stage_effects,
         rounds_at_stage=0,
@@ -362,9 +354,13 @@ def validate_scenario_integrity(scenario: Scenario) -> list[str]:
     # Check character locations exist
     for char in scenario.characters:
         if char.location["zone_id"] not in zone_ids:
-            errors.append(f"Character {char.character_id} references unknown zone {char.location['zone_id']}")
+            errors.append(
+                f"Character {char.character_id} references unknown zone {char.location['zone_id']}"
+            )
         if char.location["room_id"] not in room_ids:
-            errors.append(f"Character {char.character_id} references unknown room {char.location['room_id']}")
+            errors.append(
+                f"Character {char.character_id} references unknown room {char.location['room_id']}"
+            )
         elif rooms_by_id[char.location["room_id"]].zone_id != char.location["zone_id"]:
             errors.append(f"Character {char.character_id} location zone does not match its room")
 
@@ -382,7 +378,9 @@ def validate_scenario_integrity(scenario: Scenario) -> list[str]:
     for lf in scenario.lore_facts:
         for prereq in lf.prerequisites:
             if prereq not in lore_fact_ids:
-                errors.append(f"Lore fact {lf.lore_fact_id} references unknown prerequisite {prereq}")
+                errors.append(
+                    f"Lore fact {lf.lore_fact_id} references unknown prerequisite {prereq}"
+                )
 
     # Check revelation DAG edges reference existing facts
     for fact_id, prereqs in scenario.revelation_dag.edges.items():
@@ -396,13 +394,17 @@ def validate_scenario_integrity(scenario: Scenario) -> list[str]:
     for ks in scenario.knowledge_slices:
         for fact_id in ks.lore_fact_ids:
             if fact_id not in lore_fact_ids:
-                errors.append(f"Knowledge slice {ks.slice_id} references unknown lore fact {fact_id}")
+                errors.append(
+                    f"Knowledge slice {ks.slice_id} references unknown lore fact {fact_id}"
+                )
 
     # Check NPCs reference existing knowledge slices
     slice_ids = {ks.slice_id for ks in scenario.knowledge_slices}
     for npc in scenario.npcs:
         if npc.knowledge_slice not in slice_ids:
-            errors.append(f"NPC {npc.npc_id} references unknown knowledge slice {npc.knowledge_slice}")
+            errors.append(
+                f"NPC {npc.npc_id} references unknown knowledge slice {npc.knowledge_slice}"
+            )
 
     # Check tier crossing costs reference valid tiers
     for tier_key in scenario.revelation_dag.tier_crossing_costs:

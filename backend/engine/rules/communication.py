@@ -7,33 +7,26 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models import (
-    GameState,
-    CharacterSheet,
     CharacterId,
-    ZoneId,
-    RoomId,
-    PropId,
-    SessionId,
-    TraceId,
+    CharacterSheet,
+    GameState,
     PropType,
     Room,
-    Hazard,
+    RoomId,
+    ZoneId,
 )
 from ..models.events import (
     CommunicationEvent,
-    TalkEvent,
-    ShoutEvent,
-    PhoneEvent,
+    FalseBeliefFormedEvent,
     IntercomEvent,
     JournalReadEvent,
-    JournalWriteEvent,
     KnowledgeGainedEvent,
     KnowledgeSharedEvent,
-    FalseBeliefFormedEvent,
-    EventType,
+    PhoneEvent,
+    ShoutEvent,
+    TalkEvent,
     new_trace_id,
 )
 from ..rules.sanity_rift import apply_rift_change, inject_false_belief
@@ -42,11 +35,12 @@ from ..rules.sanity_rift import apply_rift_change, inject_false_belief
 @dataclass(frozen=True, slots=True)
 class CommunicationResult:
     """Result of resolving a communication action."""
+
     events: list
     witnesses: list[CharacterId]
     knowledge_transferred: list[str]
     degraded: bool
-    degraded_reason: Optional[str] = None
+    degraded_reason: str | None = None
 
 
 def resolve_communication(
@@ -60,7 +54,7 @@ def resolve_communication(
 ) -> CommunicationResult:
     """
     Resolve a communication action.
-    
+
     Channels: talk, shout, phone, intercom, journal
     Returns CommunicationResult with events, witnesses, and knowledge transfer.
     """
@@ -75,8 +69,15 @@ def resolve_communication(
     elif channel == "journal":
         return _resolve_journal_read(state, actor, target_id, round_number, **kwargs)
     elif channel == "share":
-        return _resolve_share(state, actor, CharacterId(target_id), kwargs.get("lore_fact_ids", []), round_number, **kwargs)
-    
+        return _resolve_share(
+            state,
+            actor,
+            CharacterId(target_id),
+            kwargs.get("lore_fact_ids", []),
+            round_number,
+            **kwargs,
+        )
+
     return CommunicationResult(
         events=[],
         witnesses=[],
@@ -184,7 +185,7 @@ def _resolve_shout(
 
     # Determine witnesses
     witnesses = []
-    
+
     # Current room
     for char in state.get_characters_in_room(actor.location.room_id):
         if char.character_id != actor.character_id:
@@ -261,18 +262,22 @@ def _resolve_phone(
     # Check phone line status
     line_status = get_phone_line_status(state)
     line_cut = not line_status["functional"]
-    
+
     # Check both rooms have phones
     actor_room = state.get_room(actor.location.room_id)
     target_room = state.get_room(target.location.room_id)
-    
-    actor_has_phone = _room_has_prop_type(actor_room, PropType.PHONE, state) if actor_room else False
-    target_has_phone = _room_has_prop_type(target_room, PropType.PHONE, state) if target_room else False
+
+    actor_has_phone = (
+        _room_has_prop_type(actor_room, PropType.PHONE, state) if actor_room else False
+    )
+    target_has_phone = (
+        _room_has_prop_type(target_room, PropType.PHONE, state) if target_room else False
+    )
 
     if not actor_has_phone or not target_has_phone or line_cut:
         # Failed call
         events = []
-        
+
         phone_event = PhoneEvent(
             session_id=state.session_id,
             actor_id=actor.character_id,
@@ -309,9 +314,9 @@ def _resolve_phone(
 
     # Successful call
     witnesses = [target_id]
-    
+
     events = []
-    
+
     phone_event = PhoneEvent(
         session_id=state.session_id,
         actor_id=actor.character_id,
@@ -365,11 +370,13 @@ def _resolve_intercom(
 
     # Check current room has intercom
     actor_room = state.get_room(actor.location.room_id)
-    has_intercom = _room_has_prop_type(actor_room, PropType.INTERCOM, state) if actor_room else False
+    has_intercom = (
+        _room_has_prop_type(actor_room, PropType.INTERCOM, state) if actor_room else False
+    )
 
     if not has_intercom or system_degraded:
         events = []
-        
+
         intercom_event = IntercomEvent(
             session_id=state.session_id,
             actor_id=actor.character_id,
@@ -402,7 +409,7 @@ def _resolve_intercom(
                 witnesses.append(char.character_id)
 
     events = []
-    
+
     intercom_event = IntercomEvent(
         session_id=state.session_id,
         actor_id=actor.character_id,
@@ -436,7 +443,9 @@ def _resolve_intercom(
         witnesses=witnesses,
         knowledge_transferred=[],
         degraded=system_degraded or state.storm.current_stage >= 2,
-        degraded_reason="system_degraded" if system_degraded else ("storm" if state.storm.current_stage >= 2 else None),
+        degraded_reason="system_degraded"
+        if system_degraded
+        else ("storm" if state.storm.current_stage >= 2 else None),
     )
 
 
@@ -466,7 +475,7 @@ def _resolve_share(
 
     if target_believes:
         knowledge_transferred = known_facts
-        
+
         # Knowledge shared event
         ks_event = KnowledgeSharedEvent(
             session_id=state.session_id,
@@ -497,7 +506,7 @@ def _resolve_share(
             actor, target_id, 5, "disbelieved_sharing", state, round_number
         )
         events.extend(rift_result.events)
-        
+
         # Target might form false belief that actor is lying
         fb_event = inject_false_belief(
             target,
@@ -606,14 +615,14 @@ def get_phone_line_status(state: GameState) -> dict:
             "reason": "storm_damage",
             "notes": ["Phone lines cut by storm"],
         }
-    
+
     if state.storm.current_stage >= 1:
         return {
             "functional": True,
             "reason": "degraded",
             "notes": ["Static on lines", "Intermittent connectivity"],
         }
-    
+
     # Check if hotel has cut lines
     if state.hotel.activity_points > 15:
         return {
@@ -621,7 +630,7 @@ def get_phone_line_status(state: GameState) -> dict:
             "reason": "hotel_interference",
             "notes": ["Hotel has severed lines"],
         }
-    
+
     return {
         "functional": True,
         "reason": "normal",
@@ -638,10 +647,10 @@ def get_intercom_status(state: GameState, zone_id: ZoneId) -> dict:
             "reason": "zone_not_found",
             "notes": [],
         }
-    
+
     # Check zone activity
     zone_activity = state.hotel.activity_level_by_zone.get(zone_id, 0)
-    
+
     if zone_activity > 70:
         return {
             "functional": False,
@@ -666,7 +675,7 @@ def get_intercom_status(state: GameState, zone_id: ZoneId) -> dict:
             "reason": "degraded",
             "notes": ["Static on system", "Power fluctuating"],
         }
-    
+
     return {
         "functional": True,
         "reason": "normal",
@@ -674,7 +683,7 @@ def get_intercom_status(state: GameState, zone_id: ZoneId) -> dict:
     }
 
 
-def calculate_degradation(state: GameState, channel: str) -> tuple[bool, Optional[str]]:
+def calculate_degradation(state: GameState, channel: str) -> tuple[bool, str | None]:
     """Calculate if a communication channel is degraded."""
     if channel == "phone":
         status = get_phone_line_status(state)
@@ -693,18 +702,18 @@ def determine_witnesses(
     state: GameState,
     actor: CharacterSheet,
     channel: str,
-    target_zone: Optional[ZoneId] = None,
-    target_room: Optional[RoomId] = None,
+    target_zone: ZoneId | None = None,
+    target_room: RoomId | None = None,
 ) -> list[CharacterId]:
     """Determine who witnesses a communication."""
     witnesses = []
-    
+
     if channel == "talk":
         # Same room only
         for char in state.get_characters_in_room(actor.location.room_id):
             if char.character_id != actor.character_id:
                 witnesses.append(char.character_id)
-    
+
     elif channel == "shout":
         # Current room + adjacent rooms
         current_room = state.get_room(actor.location.room_id)
@@ -716,22 +725,22 @@ def determine_witnesses(
                 for char in state.get_characters_in_room(adj_room_id):
                     if char.character_id != actor.character_id:
                         witnesses.append(char.character_id)
-    
+
     elif channel == "phone":
         # Target only (if line works)
         pass  # Target determined by caller
-    
+
     elif channel == "intercom":
         # All characters in zone
         if target_zone:
             for char in state.get_characters_in_zone(target_zone):
                 if char.character_id != actor.character_id:
                     witnesses.append(char.character_id)
-    
+
     return witnesses
 
 
-def _room_has_prop_type(room: Optional[Room], prop_type: PropType, state: GameState) -> bool:
+def _room_has_prop_type(room: Room | None, prop_type: PropType, state: GameState) -> bool:
     """Check if a room has a prop of a specific type."""
     if not room:
         return False

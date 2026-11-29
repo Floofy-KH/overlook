@@ -7,20 +7,15 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models import (
-    GameState,
-    CharacterSheet,
     CharacterId,
+    CharacterSheet,
+    GameState,
+    LoreFact,
     LoreFactId,
     LoreTier,
-    LoreFact,
     RevelationDAG,
-    TierCrossingCost,
-    KnowledgeSet,
-    EngineError,
-    PreconditionError,
 )
 from ..models.lore import RevelationCondition
 
@@ -28,6 +23,7 @@ from ..models.lore import RevelationCondition
 @dataclass(frozen=True, slots=True)
 class RevelationResult:
     """Result of revelation evaluation."""
+
     newly_revealable: list[LoreFactId]
     tier_crossings: list[tuple[LoreTier, LoreTier]]  # (from_tier, to_tier)
     costs: dict[str, int]  # sanity, rift, etc.
@@ -78,7 +74,7 @@ def _check_revelation_conditions(
     character: CharacterSheet,
     state: GameState,
     trigger: str,
-    trigger_context: Optional[dict],
+    trigger_context: dict | None,
 ) -> bool:
     """Check if all revelation conditions are met for a fact."""
 
@@ -188,7 +184,9 @@ def get_revealable_facts(
         fact = state.revelation_dag.nodes.get(fact_id)
         if fact:
             # Check if conditions met for "auto" or "examine" trigger
-            if _check_revelation_conditions(fact, character, state, "auto", None) or _check_revelation_conditions(fact, character, state, "examine", None):
+            if _check_revelation_conditions(
+                fact, character, state, "auto", None
+            ) or _check_revelation_conditions(fact, character, state, "examine", None):
                 result.append(fact_id)
 
     return result

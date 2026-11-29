@@ -6,55 +6,51 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 
 from __future__ import annotations
 
-from typing import Optional
-
 from ..models import (
-    GameState,
     ActionDraft,
-    ValidatedAction,
     ActionType,
     CharacterId,
-    RoomId,
-    PropId,
-    Prop,
-    ZoneId,
-    NPCId,
+    EngineError,
+    GameState,
     LoreFactId,
-    ValidatedMoveAction,
+    NPCId,
+    PreconditionError,
+    Prop,
+    PropId,
+    RoomId,
+    ValidatedAction,
+    ValidatedCorruptEchoAction,
     ValidatedExamineAction,
-    ValidatedReadJournalAction,
-    ValidatedTalkAction,
-    ValidatedShoutAction,
-    ValidatedPhoneAction,
     ValidatedIntercomAction,
+    ValidatedLockDoorAction,
+    ValidatedMoveAction,
+    ValidatedPhoneAction,
+    ValidatedReadJournalAction,
     ValidatedShareAction,
+    ValidatedShoutAction,
+    ValidatedShowThingAction,
+    ValidatedTalkAction,
     ValidatedUseAction,
     ValidatedWhisperAction,
-    ValidatedShowThingAction,
-    ValidatedLockDoorAction,
-    ValidatedCorruptEchoAction,
-    EngineError,
     ValidationError,
-    PreconditionError,
-    KnowledgeLeakError,
+    ZoneId,
 )
+from ..rules.communication import get_intercom_status, get_phone_line_status
+from ..rules.hotel_economy import can_spend_activity_points
 from .preconditions import (
-    check_movement_preconditions,
     check_communication_preconditions,
     check_examine_preconditions,
-    check_use_preconditions,
-    check_share_preconditions,
+    check_movement_preconditions,
     check_read_journal_preconditions,
+    check_share_preconditions,
+    check_use_preconditions,
 )
-from ..rules.revelation import get_revealable_facts
-from ..rules.hotel_economy import can_spend_activity_points
-from ..rules.communication import get_phone_line_status, get_intercom_status
 
 
 def validate_action(draft: ActionDraft, state: GameState) -> ValidatedAction | list[EngineError]:
     """
     Validate an action draft against current game state.
-    
+
     Returns a ValidatedAction if valid, or a list of EngineError if invalid.
     Dispatches to action-specific validators.
     """
@@ -94,7 +90,11 @@ def validate_action(draft: ActionDraft, state: GameState) -> ValidatedAction | l
     elif draft.action_type == ActionType.CORRUPT_ECHO:
         return _validate_corrupt_echo(draft, state, actor)
 
-    return [ValidationError(f"Unknown action type: {draft.action_type}", "action_type", draft.action_type)]
+    return [
+        ValidationError(
+            f"Unknown action type: {draft.action_type}", "action_type", draft.action_type
+        )
+    ]
 
 
 def _validate_basic_structure(draft: ActionDraft, state: GameState) -> list[EngineError]:
@@ -105,18 +105,32 @@ def _validate_basic_structure(draft: ActionDraft, state: GameState) -> list[Engi
         errors.append(ValidationError("Actor ID is required", "actor_id", draft.actor_id))
 
     if draft.action_type in (
-        ActionType.MOVE, ActionType.EXAMINE, ActionType.USE, ActionType.TALK,
-        ActionType.PHONE, ActionType.INTERCOM, ActionType.SHARE,
-        ActionType.READ_JOURNAL, ActionType.WHISPER, ActionType.SHOW_THING,
-        ActionType.LOCK_DOOR, ActionType.CORRUPT_ECHO
+        ActionType.MOVE,
+        ActionType.EXAMINE,
+        ActionType.USE,
+        ActionType.TALK,
+        ActionType.PHONE,
+        ActionType.INTERCOM,
+        ActionType.SHARE,
+        ActionType.READ_JOURNAL,
+        ActionType.WHISPER,
+        ActionType.SHOW_THING,
+        ActionType.LOCK_DOOR,
+        ActionType.CORRUPT_ECHO,
     ):
         if not draft.target_id:
-            errors.append(ValidationError(f"Target ID required for {draft.action_type}", "target_id", draft.target_id))
+            errors.append(
+                ValidationError(
+                    f"Target ID required for {draft.action_type}", "target_id", draft.target_id
+                )
+            )
 
     return errors
 
 
-def _validate_move(draft: ActionDraft, state: GameState, actor) -> ValidatedMoveAction | list[EngineError]:
+def _validate_move(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedMoveAction | list[EngineError]:
     """Validate move action."""
     target_room_id = draft.target_id
     if not isinstance(target_room_id, str):
@@ -131,20 +145,28 @@ def _validate_move(draft: ActionDraft, state: GameState, actor) -> ValidatedMove
     # Check if destination room exists
     dest_room = state.get_room(target_room_id)
     if not dest_room:
-        return [ValidationError(f"Destination room {target_room_id} not found", "target_id", target_room_id)]
+        return [
+            ValidationError(
+                f"Destination room {target_room_id} not found", "target_id", target_room_id
+            )
+        ]
 
     # Check if room is locked
     if dest_room.is_locked:
-        return [PreconditionError(
-            f"Room {dest_room.name} is locked: {dest_room.lock_description}",
-            "room_locked",
-            {"room_id": str(target_room_id), "description": dest_room.lock_description}
-        )]
+        return [
+            PreconditionError(
+                f"Room {dest_room.name} is locked: {dest_room.lock_description}",
+                "room_locked",
+                {"room_id": str(target_room_id), "description": dest_room.lock_description},
+            )
+        ]
 
     # Get source room
     source_room = state.get_room(actor.location.room_id)
     if not source_room:
-        return [ValidationError(f"Actor not in a valid room", "actor_location", actor.location.room_id)]
+        return [
+            ValidationError("Actor not in a valid room", "actor_location", actor.location.room_id)
+        ]
 
     # Determine if moving via zone
     via_zone = None
@@ -157,18 +179,22 @@ def _validate_move(draft: ActionDraft, state: GameState, actor) -> ValidatedMove
             if source_zone and dest_zone and dest_zone.zone_id in source_zone.connected_zone_ids:
                 via_zone = dest_zone.zone_id
             else:
-                return [PreconditionError(
-                    f"Cannot reach {dest_room.name} from current location",
-                    "not_adjacent",
-                    {"from_room": str(actor.location.room_id), "to_room": str(target_room_id)}
-                )]
+                return [
+                    PreconditionError(
+                        f"Cannot reach {dest_room.name} from current location",
+                        "not_adjacent",
+                        {"from_room": str(actor.location.room_id), "to_room": str(target_room_id)},
+                    )
+                ]
         else:
             # Same zone but not directly connected
-            return [PreconditionError(
-                f"Room {dest_room.name} is not adjacent to current room",
-                "not_adjacent",
-                {"from_room": str(actor.location.room_id), "to_room": str(target_room_id)}
-            )]
+            return [
+                PreconditionError(
+                    f"Room {dest_room.name} is not adjacent to current room",
+                    "not_adjacent",
+                    {"from_room": str(actor.location.room_id), "to_room": str(target_room_id)},
+                )
+            ]
 
     return ValidatedMoveAction(
         action_type=ActionType.MOVE,
@@ -184,10 +210,12 @@ def _validate_move(draft: ActionDraft, state: GameState, actor) -> ValidatedMove
     )
 
 
-def _validate_examine(draft: ActionDraft, state: GameState, actor) -> ValidatedExamineAction | list[EngineError]:
+def _validate_examine(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedExamineAction | list[EngineError]:
     """Validate examine action."""
     target_id = draft.target_id
-    
+
     precond_errors = check_examine_preconditions(actor, target_id, state)
     if precond_errors:
         return precond_errors
@@ -202,16 +230,21 @@ def _validate_examine(draft: ActionDraft, state: GameState, actor) -> ValidatedE
         prop = state.get_prop(prop_id)
         if not prop:
             return [ValidationError(f"Prop {prop_id} not found", "target_id", target_id)]
-        
+
         # Check if prop is in current room or carried
         if prop.room_id != actor.location.room_id and prop.carrier_id != actor.character_id:
             accessible = False
-            return [PreconditionError(
-                f"Cannot examine {prop.name} - not in current room or inventory",
-                "prop_not_accessible",
-                {"prop_id": str(prop_id), "prop_location": str(prop.room_id) if prop.room_id else "carried"}
-            )]
-        
+            return [
+                PreconditionError(
+                    f"Cannot examine {prop.name} - not in current room or inventory",
+                    "prop_not_accessible",
+                    {
+                        "prop_id": str(prop_id),
+                        "prop_location": str(prop.room_id) if prop.room_id else "carried",
+                    },
+                )
+            ]
+
         lore_facts_revealed = prop.lore_fact_ids
 
     # If examining a room
@@ -219,11 +252,13 @@ def _validate_examine(draft: ActionDraft, state: GameState, actor) -> ValidatedE
         room_id = RoomId(target_id_str)
         if room_id != actor.location.room_id:
             accessible = False
-            return [PreconditionError(
-                f"Cannot examine room {room_id} - not in current room",
-                "room_not_accessible",
-                {"target_room": str(room_id), "current_room": str(actor.location.room_id)}
-            )]
+            return [
+                PreconditionError(
+                    f"Cannot examine room {room_id} - not in current room",
+                    "room_not_accessible",
+                    {"target_room": str(room_id), "current_room": str(actor.location.room_id)},
+                )
+            ]
 
     return ValidatedExamineAction(
         action_type=ActionType.EXAMINE,
@@ -238,10 +273,12 @@ def _validate_examine(draft: ActionDraft, state: GameState, actor) -> ValidatedE
     )
 
 
-def _validate_read_journal(draft: ActionDraft, state: GameState, actor) -> ValidatedReadJournalAction | list[EngineError]:
+def _validate_read_journal(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedReadJournalAction | list[EngineError]:
     """Validate read journal action."""
     entry_id = str(draft.target_id)
-    
+
     precond_errors = check_read_journal_preconditions(actor, entry_id, state)
     if precond_errors:
         return precond_errors
@@ -256,7 +293,7 @@ def _validate_read_journal(draft: ActionDraft, state: GameState, actor) -> Valid
 
     for fact_id in entry.lore_fact_ids:
         knowledge_gained.append(fact_id)
-    
+
     for belief in entry.false_beliefs_referenced:
         false_beliefs_gained.append(belief)
 
@@ -275,7 +312,9 @@ def _validate_read_journal(draft: ActionDraft, state: GameState, actor) -> Valid
     )
 
 
-def _validate_talk(draft: ActionDraft, state: GameState, actor) -> ValidatedTalkAction | list[EngineError]:
+def _validate_talk(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedTalkAction | list[EngineError]:
     """Validate talk action."""
     target_id = draft.target_id
     if not isinstance(target_id, str):
@@ -292,11 +331,16 @@ def _validate_talk(draft: ActionDraft, state: GameState, actor) -> ValidatedTalk
 
     # Check if in same room
     if target.location.room_id != actor.location.room_id:
-        return [PreconditionError(
-            f"Cannot talk to {target.name} - not in same room",
-            "not_same_room",
-            {"actor_room": str(actor.location.room_id), "target_room": str(target.location.room_id)}
-        )]
+        return [
+            PreconditionError(
+                f"Cannot talk to {target.name} - not in same room",
+                "not_same_room",
+                {
+                    "actor_room": str(actor.location.room_id),
+                    "target_room": str(target.location.room_id),
+                },
+            )
+        ]
 
     # Determine what knowledge can be shared
     knowledge_shared = []
@@ -317,7 +361,9 @@ def _validate_talk(draft: ActionDraft, state: GameState, actor) -> ValidatedTalk
     )
 
 
-def _validate_shout(draft: ActionDraft, state: GameState, actor) -> ValidatedShoutAction | list[EngineError]:
+def _validate_shout(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedShoutAction | list[EngineError]:
     """Validate shout action."""
     message = draft.parameters.get("message", draft.elaboration)
     if not message:
@@ -326,7 +372,9 @@ def _validate_shout(draft: ActionDraft, state: GameState, actor) -> ValidatedSho
     # Determine who hears it (characters in adjacent rooms)
     current_room = state.get_room(actor.location.room_id)
     if not current_room:
-        return [ValidationError("Actor not in a valid room", "actor_location", actor.location.room_id)]
+        return [
+            ValidationError("Actor not in a valid room", "actor_location", actor.location.room_id)
+        ]
 
     heard_by = []
     line_degraded = state.storm.current_stage >= 2  # Storm stage 2+ degrades communication
@@ -353,12 +401,16 @@ def _validate_shout(draft: ActionDraft, state: GameState, actor) -> ValidatedSho
         message=message,
         heard_by=heard_by,
         line_degraded=line_degraded,
-        validation_notes=["Shout heard in current room and adjacent rooms"] if heard_by else ["No one heard the shout"],
+        validation_notes=["Shout heard in current room and adjacent rooms"]
+        if heard_by
+        else ["No one heard the shout"],
         estimated_costs={"sanity": 0, "rift": 0},
     )
 
 
-def _validate_phone(draft: ActionDraft, state: GameState, actor) -> ValidatedPhoneAction | list[EngineError]:
+def _validate_phone(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedPhoneAction | list[EngineError]:
     """Validate phone action."""
     target_id = draft.target_id
     if not isinstance(target_id, str):
@@ -396,7 +448,9 @@ def _validate_phone(draft: ActionDraft, state: GameState, actor) -> ValidatedPho
     )
 
 
-def _validate_intercom(draft: ActionDraft, state: GameState, actor) -> ValidatedIntercomAction | list[EngineError]:
+def _validate_intercom(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedIntercomAction | list[EngineError]:
     """Validate intercom action."""
     zone_id = draft.target_id
     if not isinstance(zone_id, str):
@@ -410,7 +464,9 @@ def _validate_intercom(draft: ActionDraft, state: GameState, actor) -> Validated
     # Check if intercom is available in current room
     current_room = state.get_room(actor.location.room_id)
     if not current_room:
-        return [ValidationError("Actor not in a valid room", "actor_location", actor.location.room_id)]
+        return [
+            ValidationError("Actor not in a valid room", "actor_location", actor.location.room_id)
+        ]
 
     # Find intercom prop in room
     has_intercom = False
@@ -420,11 +476,11 @@ def _validate_intercom(draft: ActionDraft, state: GameState, actor) -> Validated
             break
 
     if not has_intercom:
-        return [PreconditionError(
-            "No intercom in current room",
-            "no_intercom",
-            {"room_id": str(current_room.room_id)}
-        )]
+        return [
+            PreconditionError(
+                "No intercom in current room", "no_intercom", {"room_id": str(current_room.room_id)}
+            )
+        ]
 
     # Check intercom system status
     intercom_status = get_intercom_status(state, zone_id)
@@ -453,7 +509,9 @@ def _validate_intercom(draft: ActionDraft, state: GameState, actor) -> Validated
     )
 
 
-def _validate_share(draft: ActionDraft, state: GameState, actor) -> ValidatedShareAction | list[EngineError]:
+def _validate_share(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedShareAction | list[EngineError]:
     """Validate share action."""
     target_id = draft.target_id
     if not isinstance(target_id, str):
@@ -462,7 +520,11 @@ def _validate_share(draft: ActionDraft, state: GameState, actor) -> ValidatedSha
 
     lore_fact_ids = draft.parameters.get("lore_fact_ids", [])
     if not lore_fact_ids:
-        return [ValidationError("Share requires lore_fact_ids parameter", "parameters.lore_fact_ids", lore_fact_ids)]
+        return [
+            ValidationError(
+                "Share requires lore_fact_ids parameter", "parameters.lore_fact_ids", lore_fact_ids
+            )
+        ]
 
     precond_errors = check_share_preconditions(actor, target_id, lore_fact_ids, state)
     if precond_errors:
@@ -474,15 +536,20 @@ def _validate_share(draft: ActionDraft, state: GameState, actor) -> ValidatedSha
 
     # Check if in same room
     if target.location.room_id != actor.location.room_id:
-        return [PreconditionError(
-            f"Cannot share with {target.name} - not in same room",
-            "not_same_room",
-            {"actor_room": str(actor.location.room_id), "target_room": str(target.location.room_id)}
-        )]
+        return [
+            PreconditionError(
+                f"Cannot share with {target.name} - not in same room",
+                "not_same_room",
+                {
+                    "actor_room": str(actor.location.room_id),
+                    "target_room": str(target.location.room_id),
+                },
+            )
+        ]
 
     # Determine which facts actor actually knows
     known_facts = [fid for fid in lore_fact_ids if fid in actor.knowledge.known_lore_facts]
-    
+
     # Target believes based on trust
     rift = actor.rift.get(target_id, 50)
     target_believes = rift < 60  # Trust threshold
@@ -500,7 +567,9 @@ def _validate_share(draft: ActionDraft, state: GameState, actor) -> ValidatedSha
     )
 
 
-def _validate_use(draft: ActionDraft, state: GameState, actor) -> ValidatedUseAction | list[EngineError]:
+def _validate_use(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedUseAction | list[EngineError]:
     """Validate use action."""
     target_id = draft.target_id
     if not isinstance(target_id, str):
@@ -517,15 +586,19 @@ def _validate_use(draft: ActionDraft, state: GameState, actor) -> ValidatedUseAc
 
     # Check if prop is accessible
     if prop.room_id != actor.location.room_id and prop.carrier_id != actor.character_id:
-        return [PreconditionError(
-            f"Cannot use {prop.name} - not accessible",
-            "prop_not_accessible",
-            {"prop_id": str(target_id)}
-        )]
+        return [
+            PreconditionError(
+                f"Cannot use {prop.name} - not accessible",
+                "prop_not_accessible",
+                {"prop_id": str(target_id)},
+            )
+        ]
 
     # Determine effect based on prop type
     effect = _get_prop_effect(prop)
-    consumes_use = prop.is_consumable and prop.uses_remaining is not None and prop.uses_remaining > 0
+    consumes_use = (
+        prop.is_consumable and prop.uses_remaining is not None and prop.uses_remaining > 0
+    )
 
     return ValidatedUseAction(
         action_type=ActionType.USE,
@@ -571,7 +644,9 @@ def _get_prop_effect(prop: Prop) -> str:
     return effects.get(prop.prop_type.value, f"Uses {prop.name}")
 
 
-def _validate_whisper(draft: ActionDraft, state: GameState, actor) -> ValidatedWhisperAction | list[EngineError]:
+def _validate_whisper(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedWhisperAction | list[EngineError]:
     """Validate hotel whisper action."""
     target_id = draft.target_id
     if not isinstance(target_id, str):
@@ -589,11 +664,13 @@ def _validate_whisper(draft: ActionDraft, state: GameState, actor) -> ValidatedW
 
     # Check hotel activity points
     if not can_spend_activity_points(state, 1):
-        return [PreconditionError(
-            "Insufficient hotel activity points for whisper",
-            "insufficient_activity_points",
-            {"required": 1, "available": state.hotel.activity_points}
-        )]
+        return [
+            PreconditionError(
+                "Insufficient hotel activity points for whisper",
+                "insufficient_activity_points",
+                {"required": 1, "available": state.hotel.activity_points},
+            )
+        ]
 
     target = state.get_character(target_id)
     if not target:
@@ -614,7 +691,9 @@ def _validate_whisper(draft: ActionDraft, state: GameState, actor) -> ValidatedW
     )
 
 
-def _validate_show_thing(draft: ActionDraft, state: GameState, actor) -> ValidatedShowThingAction | list[EngineError]:
+def _validate_show_thing(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedShowThingAction | list[EngineError]:
     """Validate hotel show thing action."""
     target_id = draft.target_id
     if not isinstance(target_id, str):
@@ -630,11 +709,13 @@ def _validate_show_thing(draft: ActionDraft, state: GameState, actor) -> Validat
 
     # Check hotel activity points
     if not can_spend_activity_points(state, 2):
-        return [PreconditionError(
-            "Insufficient hotel activity points for show thing",
-            "insufficient_activity_points",
-            {"required": 2, "available": state.hotel.activity_points}
-        )]
+        return [
+            PreconditionError(
+                "Insufficient hotel activity points for show thing",
+                "insufficient_activity_points",
+                {"required": 2, "available": state.hotel.activity_points},
+            )
+        ]
 
     target = state.get_character(target_id)
     if not target:
@@ -655,7 +736,9 @@ def _validate_show_thing(draft: ActionDraft, state: GameState, actor) -> Validat
     )
 
 
-def _validate_lock_door(draft: ActionDraft, state: GameState, actor) -> ValidatedLockDoorAction | list[EngineError]:
+def _validate_lock_door(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedLockDoorAction | list[EngineError]:
     """Validate hotel lock door action."""
     room_id = draft.target_id
     if not isinstance(room_id, str):
@@ -667,11 +750,13 @@ def _validate_lock_door(draft: ActionDraft, state: GameState, actor) -> Validate
 
     # Check hotel activity points
     if not can_spend_activity_points(state, 1):
-        return [PreconditionError(
-            "Insufficient hotel activity points for lock door",
-            "insufficient_activity_points",
-            {"required": 1, "available": state.hotel.activity_points}
-        )]
+        return [
+            PreconditionError(
+                "Insufficient hotel activity points for lock door",
+                "insufficient_activity_points",
+                {"required": 1, "available": state.hotel.activity_points},
+            )
+        ]
 
     room = state.get_room(room_id)
     if not room:
@@ -691,7 +776,9 @@ def _validate_lock_door(draft: ActionDraft, state: GameState, actor) -> Validate
     )
 
 
-def _validate_corrupt_echo(draft: ActionDraft, state: GameState, actor) -> ValidatedCorruptEchoAction | list[EngineError]:
+def _validate_corrupt_echo(
+    draft: ActionDraft, state: GameState, actor
+) -> ValidatedCorruptEchoAction | list[EngineError]:
     """Validate hotel corrupt echo action."""
     npc_id = draft.target_id
     if not isinstance(npc_id, str):
@@ -700,17 +787,23 @@ def _validate_corrupt_echo(draft: ActionDraft, state: GameState, actor) -> Valid
 
     new_mode = draft.parameters.get("new_mode")
     if not new_mode:
-        return [ValidationError("Corrupt echo requires new_mode parameter", "parameters.new_mode", new_mode)]
+        return [
+            ValidationError(
+                "Corrupt echo requires new_mode parameter", "parameters.new_mode", new_mode
+            )
+        ]
 
     trigger = draft.parameters.get("trigger", "hotel_influence")
 
     # Check hotel activity points
     if not can_spend_activity_points(state, 3):
-        return [PreconditionError(
-            "Insufficient hotel activity points for corrupt echo",
-            "insufficient_activity_points",
-            {"required": 3, "available": state.hotel.activity_points}
-        )]
+        return [
+            PreconditionError(
+                "Insufficient hotel activity points for corrupt echo",
+                "insufficient_activity_points",
+                {"required": 3, "available": state.hotel.activity_points},
+            )
+        ]
 
     # Validate NPC exists and is corruptible
     npc_sheet = state.npcs.get(npc_id)

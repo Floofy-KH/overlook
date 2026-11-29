@@ -6,90 +6,64 @@ Mutates state via events. Pure domain logic - no framework imports, no I/O, no L
 
 from __future__ import annotations
 
-from typing import Optional
-
 from .models import (
-    GameState,
-    ValidatedAction,
     ActionType,
     CharacterSheet,
-    CharacterId,
-    RoomId,
-    PropId,
-    ZoneId,
-    NPCId,
-    LoreFactId,
-    JournalId,
-    PropType,
-    RoomCondition,
-    Hazard,
-    Location,
-    InventoryItem,
-    JournalEntry,
-    KnowledgeSet,
-    FalseBelief,
     EventType,
-    SessionId,
-    TraceId,
+    GameState,
     LoreTier,
+    PropType,
+    ValidatedAction,
     new_trace_id,
 )
-from .models.events import (
-    GameEvent,
-    MoveEvent,
-    ExamineEvent,
-    ReadJournalEvent,
-    TalkEvent,
-    ShoutEvent,
-    PhoneEvent,
-    IntercomEvent,
-    UseEvent,
-    ShareEvent,
-    RevelationEvent,
-    TierCrossingEvent,
-    SanityEvent,
-    RiftEvent,
-    TrustChangeEvent,
-    WhisperEvent,
-    ShowThingEvent,
-    LockDoorEvent,
-    CorruptEchoEvent,
-    HotelActivityChangeEvent,
-    JournalWriteEvent,
-    KnowledgeGainedEvent,
-    FalseBeliefFormedEvent,
-    KnowledgeSharedEvent,
-    create_event,
-)
 from .models.actions import (
-    ValidatedMoveAction,
+    ValidatedCorruptEchoAction,
     ValidatedExamineAction,
-    ValidatedReadJournalAction,
-    ValidatedTalkAction,
-    ValidatedShoutAction,
-    ValidatedPhoneAction,
     ValidatedIntercomAction,
+    ValidatedLockDoorAction,
+    ValidatedMoveAction,
+    ValidatedPhoneAction,
+    ValidatedReadJournalAction,
     ValidatedShareAction,
+    ValidatedShoutAction,
+    ValidatedShowThingAction,
+    ValidatedTalkAction,
     ValidatedUseAction,
     ValidatedWhisperAction,
-    ValidatedShowThingAction,
-    ValidatedLockDoorAction,
-    ValidatedCorruptEchoAction,
 )
-from .rules.revelation import evaluate_revelations, get_revealable_facts
-from .rules.sanity_rift import (
-    apply_sanity_cost,
-    apply_rift_change,
-    inject_false_belief,
-    check_sanity_thresholds,
-)
-from .rules.hotel_economy import (
-    spend_activity_points,
-    apply_hotel_action_cost,
-    apply_player_action_hotel_gain,
+from .models.events import (
+    CorruptEchoEvent,
+    ExamineEvent,
+    FalseBeliefFormedEvent,
+    GameEvent,
+    IntercomEvent,
+    KnowledgeGainedEvent,
+    KnowledgeSharedEvent,
+    LockDoorEvent,
+    MoveEvent,
+    PhoneEvent,
+    ReadJournalEvent,
+    RevelationEvent,
+    ShareEvent,
+    ShoutEvent,
+    ShowThingEvent,
+    TalkEvent,
+    TierCrossingEvent,
+    UseEvent,
+    WhisperEvent,
+    create_event,
 )
 from .rules.clocks import tick_clocks
-from .rules.communication import resolve_communication
+from .rules.hotel_economy import (
+    apply_player_action_hotel_gain,
+    spend_activity_points,
+)
+from .rules.revelation import evaluate_revelations
+from .rules.sanity_rift import (
+    apply_rift_change,
+    apply_sanity_cost,
+    inject_false_belief,
+)
 
 
 def apply_action(
@@ -98,7 +72,7 @@ def apply_action(
 ) -> list[GameEvent]:
     """
     Central action dispatcher.
-    
+
     Applies a validated action to the game state, returning a list of generated events.
     The caller is responsible for folding these events into the state.
     """
@@ -111,9 +85,15 @@ def apply_action(
 
     # Apply hotel activity gain from player action (if applicable)
     if validated_action.action_type in (
-        ActionType.MOVE, ActionType.EXAMINE, ActionType.READ_JOURNAL,
-        ActionType.TALK, ActionType.SHOUT, ActionType.PHONE,
-        ActionType.INTERCOM, ActionType.SHARE, ActionType.USE
+        ActionType.MOVE,
+        ActionType.EXAMINE,
+        ActionType.READ_JOURNAL,
+        ActionType.TALK,
+        ActionType.SHOUT,
+        ActionType.PHONE,
+        ActionType.INTERCOM,
+        ActionType.SHARE,
+        ActionType.USE,
     ):
         hotel_gain_event = apply_player_action_hotel_gain(
             state, validated_action.action_type, actor, round_number
@@ -197,13 +177,19 @@ def apply_action(
             # Apply the fact's rift cost to a deterministic relationship.
             if fact.rift_cost > 0:
                 other_character_ids = sorted(
-                    (character_id for character_id in state.characters if character_id != actor.character_id),
+                    (
+                        character_id
+                        for character_id in state.characters
+                        if character_id != actor.character_id
+                    ),
                     key=str,
                 )
                 max_rift_target = (
                     min(current_rift.items(), key=lambda item: (-item[1], str(item[0])))[0]
                     if current_rift
-                    else other_character_ids[0] if other_character_ids else None
+                    else other_character_ids[0]
+                    if other_character_ids
+                    else None
                 )
                 if max_rift_target is not None:
                     rift_result = apply_rift_change(
@@ -240,13 +226,19 @@ def apply_action(
                 events.extend(sanity_result.events)
             if tier_cost.base_rift_cost > 0 and from_tier.value >= max_tier_before_revelation:
                 other_character_ids = sorted(
-                    (character_id for character_id in state.characters if character_id != actor.character_id),
+                    (
+                        character_id
+                        for character_id in state.characters
+                        if character_id != actor.character_id
+                    ),
                     key=str,
                 )
                 target_id = (
                     min(current_rift.items(), key=lambda item: (-item[1], str(item[0])))[0]
                     if current_rift
-                    else other_character_ids[0] if other_character_ids else None
+                    else other_character_ids[0]
+                    if other_character_ids
+                    else None
                 )
                 if target_id is not None:
                     rift_result = apply_rift_change(
@@ -284,7 +276,7 @@ def _apply_move(
     """Apply move action."""
     from_room = state.get_room(action.from_room)
     to_room = state.get_room(action.target_id)
-    
+
     if not from_room or not to_room:
         return []
 
@@ -637,7 +629,7 @@ def _apply_share(
                 tier=LoreTier.TIER_0,
             )
             events.append(kg_event)
-        
+
         # Communication event for share
         comm_event = create_event(
             EventType.COMMUNICATION,
@@ -737,8 +729,10 @@ def _apply_whisper(
 ) -> list[GameEvent]:
     """Apply hotel whisper action."""
     # Spend activity points
-    spend_result = spend_activity_points(state, action.activity_points_spent, f"whisper_to_{action.target_id}")
-    
+    spend_result = spend_activity_points(
+        state, action.activity_points_spent, f"whisper_to_{action.target_id}"
+    )
+
     events = []
     if spend_result.event:
         events.append(spend_result.event)
@@ -795,8 +789,10 @@ def _apply_show_thing(
 ) -> list[GameEvent]:
     """Apply hotel show thing action."""
     # Spend activity points
-    spend_result = spend_activity_points(state, action.activity_points_spent, f"show_thing_to_{action.target_id}")
-    
+    spend_result = spend_activity_points(
+        state, action.activity_points_spent, f"show_thing_to_{action.target_id}"
+    )
+
     events = []
     if spend_result.event:
         events.append(spend_result.event)
@@ -836,8 +832,10 @@ def _apply_lock_door(
 ) -> list[GameEvent]:
     """Apply hotel lock door action."""
     # Spend activity points
-    spend_result = spend_activity_points(state, action.activity_points_spent, f"lock_door_{action.target_id}")
-    
+    spend_result = spend_activity_points(
+        state, action.activity_points_spent, f"lock_door_{action.target_id}"
+    )
+
     events = []
     if spend_result.event:
         events.append(spend_result.event)
@@ -867,8 +865,10 @@ def _apply_corrupt_echo(
 ) -> list[GameEvent]:
     """Apply hotel corrupt echo action."""
     # Spend activity points
-    spend_result = spend_activity_points(state, action.activity_points_spent, f"corrupt_echo_{action.target_id}")
-    
+    spend_result = spend_activity_points(
+        state, action.activity_points_spent, f"corrupt_echo_{action.target_id}"
+    )
+
     events = []
     if spend_result.event:
         events.append(spend_result.event)
@@ -899,7 +899,7 @@ def create_error_event(
 ) -> GameEvent:
     """Create an error event for failed actions."""
     from .models.events import ActionEvent
-    
+
     return ActionEvent(
         session_id=state.session_id,
         trace_id=new_trace_id(),
@@ -921,9 +921,9 @@ def apply_clock_tick(state: GameState, round_number: int) -> list[GameEvent]:
 def apply_round_end(state: GameState, round_number: int, actions_processed: int) -> list[GameEvent]:
     """Apply round end effects."""
     from .models.events import RoundEndEvent
-    
+
     events = []
-    
+
     # Round end event
     round_end = RoundEndEvent(
         session_id=state.session_id,
@@ -932,8 +932,8 @@ def apply_round_end(state: GameState, round_number: int, actions_processed: int)
         actions_processed=actions_processed,
     )
     events.append(round_end)
-    
+
     # Clock ticks
     events.extend(apply_clock_tick(state, round_number))
-    
+
     return events

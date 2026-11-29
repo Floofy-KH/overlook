@@ -6,49 +6,36 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from .models import (
+    EventType,
     GameEvent,
     GameState,
-    SessionId,
-    EventId,
     RoundStartEvent,
+    SessionId,
     SessionStartEvent,
-    create_event,
-    EventType,
 )
-from .models.events import BaseEvent
 from .models.state import (
+    CharacterId,
+    CharacterSheet,
+    ClockState,
+    FalseBelief,
+    HotelActorState,
+    JournalEntry,
+    Location,
+    LoreFactId,
+    NPCId,
+    PlayerId,
+    Prop,
+    PropId,
+    Room,
+    RoomId,
+    StormTimeline,
     WorldTruth,
     Zone,
-    Room,
-    Prop,
-    CharacterSheet,
-    HotelActorState,
-    StormTimeline,
-    ClockState,
-    Location,
-    RoomCondition,
-    PropType,
-    Hazard,
-    InventoryItem,
-    KnowledgeSet,
-    FalseBelief,
-    JournalEntry,
-    SanityLevel,
-    RiftLevel,
-    TrustLevel,
     ZoneId,
-    RoomId,
-    PropId,
-    CharacterId,
-    PlayerId,
-    NPCId,
-    LoreFactId,
-    JournalId,
 )
-from .models.ids import new_session_id, new_event_id, new_trace_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,9 +108,7 @@ def _apply_move(state: GameState, event: GameEvent) -> GameState:
             )
         }
     )
-    return state.model_copy(
-        update={"characters": {**state.characters, event.actor_id: new_char}}
-    )
+    return state.model_copy(update={"characters": {**state.characters, event.actor_id: new_char}})
 
 
 def _apply_sanity_change(state: GameState, event: GameEvent) -> GameState:
@@ -219,8 +204,7 @@ def _apply_hotel_action(state: GameState, event: GameEvent) -> GameState:
     new_hotel = state.hotel.model_copy(
         update={
             "activity_points": event.remaining_activity_points,
-            "total_activity_spent": state.hotel.total_activity_spent
-            + event.activity_points_spent,
+            "total_activity_spent": state.hotel.total_activity_spent + event.activity_points_spent,
             "last_action_round": event.round_number,
             "action_history": state.hotel.action_history + [event.hotel_action_type],
         }
@@ -234,10 +218,12 @@ def _apply_storm_advance(state: GameState, event: GameEvent) -> GameState:
         return state
     # Storm is a one-way ratchet - only advance forward
     if event.new_stage > state.storm.current_stage:
-        new_storm = state.storm.model_copy(update={
-            "current_stage": event.new_stage,
-            "rounds_at_stage": 0,
-        })
+        new_storm = state.storm.model_copy(
+            update={
+                "current_stage": event.new_stage,
+                "rounds_at_stage": 0,
+            }
+        )
         return state.model_copy(update={"storm": new_storm})
     return state
 
@@ -256,12 +242,12 @@ def _apply_clock_tick(state: GameState, event: GameEvent) -> GameState:
     """Apply clock tick event."""
     if not hasattr(event, "clock_name") or not hasattr(event, "new_value"):
         return state
-    
+
     # Special handling for storm clock - updates storm.rounds_at_stage
     if event.clock_name == "storm":
         new_storm = state.storm.model_copy(update={"rounds_at_stage": event.new_value})
         return state.model_copy(update={"storm": new_storm})
-    
+
     clocks = dict(state.clocks)
     if event.clock_name in clocks:
         clocks[event.clock_name] = clocks[event.clock_name].model_copy(
@@ -286,9 +272,7 @@ def _apply_lock_door(state: GameState, event: GameEvent) -> GameState:
     if not room:
         return state
     new_room = room.model_copy(update={"is_locked": event.locked})
-    return state.model_copy(
-        update={"rooms": {**state.rooms, event.room_id: new_room}}
-    )
+    return state.model_copy(update={"rooms": {**state.rooms, event.room_id: new_room}})
 
 
 def _apply_corrupt_echo(state: GameState, event: GameEvent) -> GameState:
@@ -448,19 +432,19 @@ _EVENT_HANDLERS = {
 }
 
 
-def fold_events(events: tuple[GameEvent, ...], initial_state: Optional[GameState] = None) -> GameState:
+def fold_events(
+    events: tuple[GameEvent, ...], initial_state: GameState | None = None
+) -> GameState:
     """
     Deterministically reconstruct GameState from event log.
-    
+
     This is the core replay function - given the same events in the same order,
     it must always produce byte-identical state.
     """
     state = initial_state
     if state is None:
         # Find session start event to get scenario_id
-        session_start = next(
-            (e for e in events if e.event_type == EventType.SESSION_START), None
-        )
+        session_start = next((e for e in events if e.event_type == EventType.SESSION_START), None)
         if session_start:
             state = GameState(
                 session_id=session_start.session_id,
@@ -490,9 +474,7 @@ def fold_events(events: tuple[GameEvent, ...], initial_state: Optional[GameState
         if handler:
             state = handler(state, event)
         # Always append event to log for persistence/replay
-        state = state.model_copy(
-            update={"event_log": list(state.event_log) + [event]}
-        )
+        state = state.model_copy(update={"event_log": list(state.event_log) + [event]})
 
     return state
 
@@ -500,7 +482,7 @@ def fold_events(events: tuple[GameEvent, ...], initial_state: Optional[GameState
 def replay_from_log(events: tuple[GameEvent, ...]) -> GameState:
     """
     Full replay equality test entry point.
-    
+
     Reconstructs state from scratch using only the event log.
     Used for testing replay determinism: same events -> identical state.
     """
@@ -524,7 +506,7 @@ def create_initial_state(
 ) -> tuple[GameState, EventLog]:
     """
     Create initial game state with SessionStartEvent.
-    
+
     Returns (state, event_log) where event_log contains the SessionStartEvent.
     """
     session_start = SessionStartEvent(
@@ -533,7 +515,7 @@ def create_initial_state(
         player_character_map=player_character_map,
         round_number=0,
     )
-    
+
     state = GameState(
         session_id=session_id,
         scenario_id=scenario_id,
@@ -553,8 +535,8 @@ def create_initial_state(
         revelation_dag=revelation_dag,
         is_active=True,
     )
-    
+
     event_log = EventLog(events=(session_start,))
     state = fold_events(event_log.events, state)
-    
+
     return state, event_log

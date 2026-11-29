@@ -7,49 +7,43 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models import (
-    GameState,
-    CharacterSheet,
     CharacterId,
-    LoreFactId,
-    SanityLevel,
-    RiftLevel,
-    TrustLevel,
+    CharacterSheet,
     FalseBelief,
-    KnowledgeSet,
-    EngineError,
-    PreconditionError,
+    GameState,
+    LoreFactId,
+    RiftLevel,
+    SanityLevel,
+    TrustLevel,
 )
 from ..models.events import (
-    SanityEvent,
-    RiftEvent,
-    TrustChangeEvent,
     FalseBeliefFormedEvent,
-    KnowledgeGainedEvent,
-    EventType,
-    SessionId,
-    TraceId,
+    RiftEvent,
+    SanityEvent,
+    TrustChangeEvent,
     new_trace_id,
 )
-from .revelation import check_tier_crossing, apply_tier_crossing_cost
+from .revelation import apply_tier_crossing_cost, check_tier_crossing
 
 
 @dataclass(frozen=True, slots=True)
 class SanityResult:
     """Result of applying sanity cost."""
+
     new_sanity: int
     old_level: SanityLevel
     new_level: SanityLevel
     level_changed: bool
-    triggered_revelation: Optional[LoreFactId] = None
+    triggered_revelation: LoreFactId | None = None
     events: list = None  # List of generated events
 
 
 @dataclass(frozen=True, slots=True)
 class RiftResult:
     """Result of applying rift change."""
+
     new_rift: int
     old_level: RiftLevel
     new_level: RiftLevel
@@ -63,34 +57,36 @@ def apply_sanity_cost(
     cause: str,
     state: GameState,
     round_number: int,
-    triggered_revelation: Optional[LoreFactId] = None,
+    triggered_revelation: LoreFactId | None = None,
 ) -> SanityResult:
     """
     Apply sanity damage/recovery to a character.
-    
+
     Returns SanityResult with new sanity, level changes, and any triggered effects.
     Negative delta = sanity loss, positive = recovery (rare).
     """
     old_sanity = character.sanity
     old_level = character.get_sanity_level()
-    
+
     # Apply delta with clamping
     new_sanity = max(0, min(character.max_sanity, old_sanity + delta))
     new_level = _get_sanity_level_from_value(new_sanity)
-    
+
     # Check for level change
     level_changed = new_level != old_level
-    
+
     # Check for revelation trigger at thresholds
     revelation_triggered = None
-    if level_changed and new_level.value > old_level.value:  # Level worsened (higher enum value = worse)
+    if (
+        level_changed and new_level.value > old_level.value
+    ):  # Level worsened (higher enum value = worse)
         # Sanity thresholds that can trigger revelations/false beliefs
         if new_level in (SanityLevel.FRAGILE, SanityLevel.BREAKING, SanityLevel.SHATTERED):
             revelation_triggered = _check_sanity_revelation_trigger(character, new_level, state)
 
     # Create events
     events = []
-    
+
     sanity_event = SanityEvent(
         session_id=state.session_id,
         character_id=character.character_id,
@@ -130,26 +126,26 @@ def apply_rift_change(
 ) -> RiftResult:
     """
     Apply rift/trust change between two characters.
-    
+
     Rift is 0-100 (higher = more rift = less trust).
     Trust is 100-rift (higher = more trust).
     Negative delta = trust gained (rift reduced), positive = trust lost (rift increased).
     """
     old_rift = character.rift.get(target_id, 0)
     old_level = _get_rift_level_from_value(old_rift)
-    
+
     # Apply delta with clamping
     new_rift = max(0, min(100, old_rift + delta))
     new_level = _get_rift_level_from_value(new_rift)
     level_changed = new_level != old_level
-    
+
     # Trust is inverse
     old_trust = 100 - old_rift
     new_trust = 100 - new_rift
-    
+
     # Create events
     events = []
-    
+
     rift_event = RiftEvent(
         session_id=state.session_id,
         character_id=character.character_id,
@@ -161,7 +157,7 @@ def apply_rift_change(
         cause=cause,
     )
     events.append(rift_event)
-    
+
     trust_event = TrustChangeEvent(
         session_id=state.session_id,
         character_id=character.character_id,
@@ -173,7 +169,7 @@ def apply_rift_change(
         cause=cause,
     )
     events.append(trust_event)
-    
+
     return RiftResult(
         new_rift=new_rift,
         old_level=old_level,
@@ -189,13 +185,13 @@ def inject_false_belief(
     source: str,
     state: GameState,
     round_number: int,
-    related_lore_fact: Optional[LoreFactId] = None,
+    related_lore_fact: LoreFactId | None = None,
     strength: int = 100,
     is_explicit: bool = True,
 ) -> FalseBeliefFormedEvent:
     """
     Inject a false belief into a character's knowledge.
-    
+
     Returns the FalseBeliefFormedEvent for the event log.
     """
     belief = FalseBelief(
@@ -207,7 +203,7 @@ def inject_false_belief(
         related_lore_fact=related_lore_fact,
         is_explicit=is_explicit,
     )
-    
+
     event = FalseBeliefFormedEvent(
         session_id=state.session_id,
         character_id=character.character_id,
@@ -217,7 +213,7 @@ def inject_false_belief(
         source=source,
         related_lore_fact=related_lore_fact,
     )
-    
+
     return event
 
 
@@ -227,13 +223,13 @@ def check_sanity_thresholds(
 ) -> list[str]:
     """
     Check sanity thresholds for special effects.
-    
+
     Returns list of triggered effects.
     """
     effects = []
     sanity = character.sanity
     level = character.get_sanity_level()
-    
+
     if level == SanityLevel.SHATTERED:
         effects.append("identity_fragmentation")
         effects.append("reality_dissociation")
@@ -246,7 +242,7 @@ def check_sanity_thresholds(
     elif level == SanityLevel.SHAKEN:
         effects.append("heightened_anxiety")
         effects.append("perceptual_distortions")
-    
+
     return effects
 
 
@@ -298,7 +294,7 @@ def _check_sanity_revelation_trigger(
     character: CharacterSheet,
     new_level: SanityLevel,
     state: GameState,
-) -> Optional[LoreFactId]:
+) -> LoreFactId | None:
     """Check if sanity level change triggers a revelation."""
     # This would check the revelation DAG for facts with sanity_cost
     # that become revealable when sanity drops below threshold
@@ -312,15 +308,15 @@ def calculate_sanity_cost_for_revelation(
     dag: any,  # RevelationDAG
 ) -> int:
     """Calculate sanity cost for learning a fact, including tier crossing."""
-    base_cost = fact.sanity_cost if hasattr(fact, 'sanity_cost') else 0
-    
+    base_cost = fact.sanity_cost if hasattr(fact, "sanity_cost") else 0
+
     # Check tier crossing costs
-    if hasattr(fact, 'tier'):
+    if hasattr(fact, "tier"):
         crossings = check_tier_crossing(character, fact.tier)
         for from_tier, to_tier in crossings:
             sanity_cross, _ = apply_tier_crossing_cost(character, from_tier, to_tier, dag)
             base_cost += sanity_cross
-    
+
     # Modifier based on current sanity level
     level = character.get_sanity_level()
     if level == SanityLevel.FRAGILE:
@@ -329,7 +325,7 @@ def calculate_sanity_cost_for_revelation(
         base_cost = int(base_cost * 2)
     elif level == SanityLevel.SHATTERED:
         base_cost = int(base_cost * 3)
-    
+
     return base_cost
 
 
@@ -345,14 +341,14 @@ def calculate_rift_cost_for_betrayal(
         "ultimate": 60,
     }
     base = base_costs.get(severity, 10)
-    
+
     # Modifier based on current trust
     current_trust = actor.trust.get(target.character_id, 50)
     if current_trust >= 70:  # High trust = bigger betrayal impact
         base = int(base * 1.5)
     elif current_trust <= 30:  # Low trust = smaller impact
         base = int(base * 0.5)
-    
+
     return base
 
 

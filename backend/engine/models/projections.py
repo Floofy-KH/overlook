@@ -6,15 +6,15 @@ Projections are sanitized views of game state for specific recipients
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from enum import Enum
-from typing import Annotated, Any, Literal, Optional
-from uuid import uuid4
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
-from .ids import CharacterId, LoreFactId, NPCId, PlayerId, RoomId, SessionId, ZoneId
 from .events import GameEvent
+from .ids import CharacterId, NPCId, PlayerId, RoomId, SessionId, ZoneId
+from .lore import LoreFact
+from .npc import NPC, BeliefMode
 from .state import (
     CharacterSheet,
     GameState,
@@ -22,12 +22,8 @@ from .state import (
     Prop,
     Room,
     SanityLevel,
-    RiftLevel,
-    TrustLevel,
     Zone,
 )
-from .lore import LoreFact, LoreTier
-from .npc import BeliefMode, NPC
 
 
 class ProjectionType(str, Enum):
@@ -66,15 +62,17 @@ class Projection(BaseModel):
     timestamp: str  # ISO format
 
     # What the recipient knows about the world
-    current_location: Optional[Location] = None
-    current_room: Optional[Room] = None
-    current_zone: Optional[Zone] = None
+    current_location: Location | None = None
+    current_room: Room | None = None
+    current_zone: Zone | None = None
     visible_props: list[Prop] = Field(default_factory=list)
-    visible_characters: list[CharacterSheet] = Field(default_factory=list)  # Other characters in same room
+    visible_characters: list[CharacterSheet] = Field(
+        default_factory=list
+    )  # Other characters in same room
     visible_npcs: list[NPC] = Field(default_factory=list)
 
     # Character's own state (always visible to self)
-    own_character: Optional[CharacterSheet] = None
+    own_character: CharacterSheet | None = None
 
     # Knowledge (filtered)
     known_lore_facts: list[LoreFact] = Field(default_factory=list)
@@ -114,7 +112,9 @@ class PlayerProjection(Projection):
     stress_level: int = 0
 
     # Relationships (subjective, not numeric)
-    relationships: dict[str, str] = Field(default_factory=dict)  # character_name -> "trust", "wary", "hostile", etc.
+    relationships: dict[str, str] = Field(
+        default_factory=dict
+    )  # character_name -> "trust", "wary", "hostile", etc.
 
     # Journal (own entries + discovered)
     journal_entries: list[Any] = Field(default_factory=list)  # JournalEntry objects
@@ -123,7 +123,9 @@ class PlayerProjection(Projection):
     inventory: list[str] = Field(default_factory=list)  # Item names
 
     # Environmental cues
-    environmental_cues: list[str] = Field(default_factory=list)  # "cold draft", "whispering pipes", etc.
+    environmental_cues: list[str] = Field(
+        default_factory=list
+    )  # "cold draft", "whispering pipes", etc.
 
 
 # =============================================================================
@@ -282,8 +284,8 @@ def build_player_projection(
 
     # Recent events witnessed by this character
     recent_events = []
-    for event in state.event_log[-context.max_events:]:
-        if character.character_id in getattr(event, 'witness_ids', []):
+    for event in state.event_log[-context.max_events :]:
+        if character.character_id in getattr(event, "witness_ids", []):
             recent_events.append(event)
 
     # Environmental cues based on room/hotel state
@@ -314,7 +316,10 @@ def build_player_projection(
         journal_entries.append(entry)
     # Add discovered entries from other journals
     for entry in state.all_journal_entries.values():
-        if character.character_id in entry.discovered_by and entry.author_id != character.character_id:
+        if (
+            character.character_id in entry.discovered_by
+            and entry.author_id != character.character_id
+        ):
             journal_entries.append(entry)
 
     # Inventory names
@@ -378,7 +383,7 @@ def build_keeper_projection(
         clocks=state.clocks,
         hotel_state=state.hotel,
         revelation_dag_status=_get_dag_status(state),
-        recent_events=state.event_log[-context.max_events:],
+        recent_events=state.event_log[-context.max_events :],
         last_validation_errors=[],
     )
 
@@ -393,7 +398,9 @@ def build_npc_projection(
     if not char_sheet:
         raise ValueError(f"NPC {npc.npc_id} has no character sheet")
 
-    knowledge_slice = state.npcs.get(npc.knowledge_slice_id)  # This needs fixing - should look up slice
+    knowledge_slice = state.npcs.get(
+        npc.knowledge_slice_id
+    )  # This needs fixing - should look up slice
     room = state.get_room(char_sheet.location.room_id)
 
     # Perceived characters in room (filtered by belief mode)
@@ -405,8 +412,8 @@ def build_npc_projection(
 
     # Recent events relevant to NPC
     recent_events = []
-    for event in state.event_log[-context.max_events:]:
-        if char_sheet.character_id in getattr(event, 'witness_ids', []):
+    for event in state.event_log[-context.max_events :]:
+        if char_sheet.character_id in getattr(event, "witness_ids", []):
             recent_events.append(event)
 
     return NPCProjection(
@@ -487,8 +494,8 @@ def _perceive_character(other: CharacterSheet, belief_mode: BeliefMode) -> Chara
 
 
 def _generate_environmental_cues(
-    room: Optional[Room],
-    zone: Optional[Zone],
+    room: Room | None,
+    zone: Zone | None,
     hotel: Any,
     character: CharacterSheet,
 ) -> list[str]:
@@ -525,8 +532,8 @@ def _generate_environmental_cues(
 
 
 def _generate_atmosphere(
-    room: Optional[Room],
-    zone: Optional[Zone],
+    room: Room | None,
+    zone: Zone | None,
     hotel: Any,
     storm: Any,
     character: CharacterSheet,
@@ -552,8 +559,8 @@ def _generate_atmosphere(
 
 
 def _generate_sensory_details(
-    room: Optional[Room],
-    zone: Optional[Zone],
+    room: Room | None,
+    zone: Zone | None,
     hotel: Any,
     character: CharacterSheet,
 ) -> dict[str, list[str]]:
@@ -587,7 +594,7 @@ def _generate_sensory_details(
     return sensory
 
 
-def _get_period_details(room: Optional[Room], zone: Optional[Zone]) -> list[str]:
+def _get_period_details(room: Room | None, zone: Zone | None) -> list[str]:
     """Get period-accurate details for narration."""
     details = [
         "rotary dial telephone",
@@ -617,8 +624,8 @@ def _get_sanity_description(sanity: int, level: SanityLevel) -> str:
 
 def _get_suggested_actions(
     character: CharacterSheet,
-    room: Optional[Room],
-    zone: Optional[Zone],
+    room: Room | None,
+    zone: Zone | None,
     state: GameState,
 ) -> list[str]:
     """Generate suggested actions for player."""

@@ -7,27 +7,25 @@ ActionDrafts for each PC based on policy evaluation.
 
 from __future__ import annotations
 
-from typing import Optional
-
-from ..engine.models import (
-    GameState,
-    CharacterId,
-    ActionDraft,
-)
-from ..engine.projections import build_projection
-from ..engine.persistence import EventStore
 from ..agents.keeper.scripted import ScriptedKeeper
+from ..engine.models import (
+    ActionDraft,
+    CharacterId,
+    GameState,
+)
+from ..engine.persistence import EventStore
+from ..engine.projections import build_projection
 
 
 class IntentCollector:
     """
     Collects action intents for a round.
-    
+
     For M1, uses ScriptedKeeper to generate deterministic
     ActionDrafts for each player character.
     """
 
-    def __init__(self, event_store: Optional[EventStore] = None):
+    def __init__(self, event_store: EventStore | None = None):
         self.event_store = event_store
         self._keeper = ScriptedKeeper()
 
@@ -39,7 +37,7 @@ class IntentCollector:
     ) -> dict[CharacterId, ActionDraft]:
         """
         Collect intents for all active characters in the session.
-        
+
         Returns a dict mapping character_id -> ActionDraft.
         For M1, generates scripted actions via ScriptedKeeper.
         """
@@ -53,7 +51,7 @@ class IntentCollector:
 
             # Build projection for this character (sanitized view, no knowledge leaks)
             projection = build_projection(state, char_id)
-            
+
             # Generate scripted intent using ScriptedKeeper
             intent = self._keeper.resolve_intent(projection, state)
             if intent:
@@ -66,11 +64,11 @@ def collect_intents(
     session_id: str,
     round_number: int,
     state: GameState,
-    event_store: Optional[EventStore] = None,
+    event_store: EventStore | None = None,
 ) -> dict[CharacterId, ActionDraft]:
     """
     Convenience function to collect intents for a round.
-    
+
     This is the main entry point used by RoundLoop.
     """
     collector = IntentCollector(event_store=event_store)

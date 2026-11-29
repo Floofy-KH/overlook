@@ -7,40 +7,31 @@ from pathlib import Path
 
 import pytest
 
-from backend.engine.models.lore import RevelationDAG
 from backend.engine.models import (
-    GameState,
     CharacterSheet,
+    GameState,
+    Hazard,
     Location,
-    Room,
-    Zone,
     Prop,
     PropType,
+    Room,
     RoomCondition,
-    Hazard,
-    SanityLevel,
-    LoreTier,
-    SessionId,
-    CharacterId,
-    PlayerId,
-    RoomId,
-    ZoneId,
-    PropId,
-    new_session_id,
+    Zone,
     new_character_id,
+    new_prop_id,
     new_room_id,
     new_zone_id,
-    new_prop_id,
 )
-from backend.engine.models.state import KnowledgeSet, HotelActorState, StormTimeline, WorldTruth
-from backend.engine.persistence import create_event_store, EventStoreConfig
-from backend.gateway.persistence import create_session_store, SessionStoreConfig
-from backend.gateway.rounds import RoundLoop, run_round
-from backend.gateway.intent_collector import collect_intents
-from backend.gateway.resolution import resolve_intents
-from backend.gateway.narration import narrate_events, NarrationPayload
-from backend.gateway.publish import publish_narration
 from backend.engine.models.actions import ActionDraft, ActionType
+from backend.engine.models.lore import RevelationDAG
+from backend.engine.models.state import HotelActorState, KnowledgeSet, StormTimeline, WorldTruth
+from backend.engine.persistence import create_event_store
+from backend.gateway.intent_collector import collect_intents
+from backend.gateway.narration import NarrationPayload, narrate_events
+from backend.gateway.persistence import create_session_store
+from backend.gateway.publish import publish_narration
+from backend.gateway.resolution import resolve_intents
+from backend.gateway.rounds import RoundLoop
 
 
 @pytest.fixture
@@ -48,40 +39,40 @@ def test_setup():
     """Create a test session with basic state."""
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
         db_path = Path(f.name)
-    
+
     try:
         event_store = create_event_store(
             db_path=db_path,
             snapshot_interval=10,
             wal_mode=True,
         )
-        
+
         session_store = create_session_store(
             db_path=db_path,
             event_store=event_store,
         )
-        
+
         session = session_store.create_session(
             scenario_id="test_scenario",
             name="Test Session",
             max_players=2,
         )
-        
+
         # Add two players with characters
         player1 = session_store.add_player(session.session_id, is_keeper=False)
         player2 = session_store.add_player(session.session_id, is_keeper=False)
-        
+
         char1_id = new_character_id()
         char2_id = new_character_id()
-        
+
         session_store.assign_character(session.session_id, player1.player_id, char1_id)
         session_store.assign_character(session.session_id, player2.player_id, char2_id)
-        
+
         # Create initial game state
         zone_id = new_zone_id()
         room1_id = new_room_id()
         room2_id = new_room_id()
-        
+
         zone = Zone(
             zone_id=zone_id,
             name="Test Zone",
@@ -89,7 +80,7 @@ def test_setup():
             connected_zone_ids=[],
             room_ids=[room1_id, room2_id],
         )
-        
+
         room1 = Room(
             room_id=room1_id,
             zone_id=zone_id,
@@ -102,7 +93,7 @@ def test_setup():
             prop_ids=[],
             is_locked=False,
         )
-        
+
         room2 = Room(
             room_id=room2_id,
             zone_id=zone_id,
@@ -115,7 +106,7 @@ def test_setup():
             prop_ids=[],
             is_locked=False,
         )
-        
+
         char1 = CharacterSheet(
             character_id=char1_id,
             player_id=player1.player_id,
@@ -129,7 +120,7 @@ def test_setup():
             inventory=[],
             journal_entries=[],
         )
-        
+
         char2 = CharacterSheet(
             character_id=char2_id,
             player_id=player2.player_id,
@@ -143,7 +134,7 @@ def test_setup():
             inventory=[],
             journal_entries=[],
         )
-        
+
         # Add a prop with lore to room1
         prop_id = new_prop_id()
         prop = Prop(
@@ -155,17 +146,17 @@ def test_setup():
             lore_fact_ids=["lore_fact_1"],
         )
         room1.prop_ids.append(prop_id)
-        
+
         world_truth = WorldTruth(
             entity_nature="Test Entity",
             entity_goal="Test Goal",
             lake_role="Test Lake Role",
             tier_definitions={0: "Surface", 1: "Pattern", 2: "Hidden", 3: "Core"},
         )
-        
+
         hotel = HotelActorState()
         storm = StormTimeline()
-        
+
         state = GameState(
             session_id=session.session_id,
             scenario_id="test_scenario",
@@ -187,11 +178,18 @@ def test_setup():
             event_log=[],
             all_journal_entries={},
         )
-        
+
         # Save initial state
         session_store.save_game_state(state)
-        
-        yield session_store, session.session_id, char1_id, char2_id, player1.player_id, player2.player_id
+
+        yield (
+            session_store,
+            session.session_id,
+            char1_id,
+            char2_id,
+            player1.player_id,
+            player2.player_id,
+        )
     finally:
         # Cleanup
         if db_path.exists():
@@ -204,24 +202,24 @@ def test_setup():
 
 class TestIntentCollector:
     """Tests for intent collection."""
-    
+
     def test_collect_intents_returns_dict(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
-        
+
         assert isinstance(intents, dict)
         assert char1_id in intents
         assert char2_id in intents
         assert all(isinstance(v, ActionDraft) for v in intents.values())
-    
+
     def test_intents_are_action_drafts(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
-        
+
         for char_id, intent in intents.items():
             assert intent.actor_id == char_id
             assert intent.action_type in ActionType
@@ -230,14 +228,14 @@ class TestIntentCollector:
 
 class TestResolution:
     """Tests for intent resolution."""
-    
+
     def test_resolve_intents_returns_events(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
         events = resolve_intents(state, intents)
-        
+
         assert isinstance(events, list)
         assert len(events) > 0
         # resolve_intents returns action events (examine, move, etc.) and hotel_activity_change
@@ -246,12 +244,12 @@ class TestResolution:
         assert len(event_types) > 0
         # Should have some action events
         assert any(t in ("examine", "move", "talk", "shout") for t in event_types)
-    
+
     def test_movement_resolves_first(self, test_setup):
         """Verify movement actions resolve before communication/investigation."""
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         # Create intents: char1 moves, char2 examines
         move_intent = ActionDraft(
             action_type=ActionType.MOVE,
@@ -265,16 +263,18 @@ class TestResolution:
             target_id=str(list(state.rooms.values())[0].room_id),  # room1
             elaboration="Examine room",
         )
-        
+
         intents = {char1_id: move_intent, char2_id: examine_intent}
         events = resolve_intents(state, intents)
-        
+
         # Find action events (not round_start/end)
         action_events = [e for e in events if e.event_type.value in ("move", "examine")]
-        
+
         # Move should come before examine
         move_idx = next(i for i, e in enumerate(action_events) if e.event_type.value == "move")
-        examine_idx = next(i for i, e in enumerate(action_events) if e.event_type.value == "examine")
+        examine_idx = next(
+            i for i, e in enumerate(action_events) if e.event_type.value == "examine"
+        )
         assert move_idx < examine_idx
 
     def test_move_resolves_before_talk_and_updates_validation_state(self, test_setup):
@@ -315,7 +315,7 @@ class TestResolution:
         """Invalid intents should generate error events, not crash."""
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         # Invalid intent: move to non-existent room
         bad_intent = ActionDraft(
             action_type=ActionType.MOVE,
@@ -323,12 +323,12 @@ class TestResolution:
             target_id="room_nonexistent",
             elaboration="Try to move to invalid room",
         )
-        
+
         intents = {char1_id: bad_intent}
         events = resolve_intents(state, intents)
-        
+
         # Should have error event
-        error_events = [e for e in events if hasattr(e, 'success') and e.success is False]
+        error_events = [e for e in events if hasattr(e, "success") and e.success is False]
         assert len(error_events) > 0
 
     def test_private_hotel_events_are_only_visible_to_the_target(self, test_setup):
@@ -356,16 +356,16 @@ class TestResolution:
 
 class TestNarration:
     """Tests for narration payload generation."""
-    
+
     def test_narrate_events_returns_payload(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
         events = resolve_intents(state, intents)
-        
+
         narration = narrate_events(events, state, 1)
-        
+
         assert isinstance(narration, NarrationPayload)
         assert narration.session_id == session_id
         assert narration.round_number == 1
@@ -374,16 +374,16 @@ class TestNarration:
         assert char2_id in narration.character_narrations
         assert narration.keeper_summary != ""
         assert isinstance(narration.narrator_notes, list)
-    
+
     def test_character_narration_has_projection(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
         events = resolve_intents(state, intents)
-        
+
         narration = narrate_events(events, state, 1)
-        
+
         char_narration = narration.character_narrations[char1_id]
         assert char_narration.character_id == char1_id
         assert char_narration.prose_summary != ""
@@ -393,7 +393,7 @@ class TestNarration:
         assert char_narration.projection["projection_type"] == "player"
         assert "visible_props" in char_narration.projection
         assert "known_lore_count" in char_narration.projection
-    
+
     def test_talk_event_is_visible_only_to_its_participants(self, test_setup):
         from backend.engine.models.events import TalkEvent
         from backend.engine.models.ids import new_trace_id
@@ -417,12 +417,12 @@ class TestNarration:
     def test_event_summaries_are_strings(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
         events = resolve_intents(state, intents)
-        
+
         narration = narrate_events(events, state, 1)
-        
+
         for char_id, char_narration in narration.character_narrations.items():
             for summary in char_narration.event_summaries:
                 assert isinstance(summary, str)
@@ -431,35 +431,35 @@ class TestNarration:
 
 class TestRoundLoop:
     """Tests for the complete round loop."""
-    
+
     def test_run_round_completes_successfully(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
-        
+
         loop = RoundLoop(session_store=session_store)
         result = loop.run_round(session_id)
-        
+
         assert result.success is True
         assert result.round_number == 1
         assert result.events_generated > 0
         assert result.narration is not None
         assert result.errors == []
-    
+
     def test_run_round_persists_events(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
-        
+
         loop = RoundLoop(session_store=session_store)
         result = loop.run_round(session_id)
-        
+
         # Reload state and check events were persisted
         state = session_store.load_game_state(session_id)
         assert state.round_number == 1
         assert len(state.event_log) > 0
-        
+
         # Check event store has events
         event_store = session_store.get_event_store()
         events = event_store.load_events(session_id)
         assert len(events) > 0
-    
+
     def test_run_round_narrates_post_action_projection(self, test_setup, monkeypatch):
         import backend.gateway.rounds as rounds_module
 
@@ -481,9 +481,13 @@ class TestRoundLoop:
         result = RoundLoop(session_store=session_store).run_round(session_id)
 
         assert result.success
-        assert result.narration.character_narrations[char1_id].projection["current_room"] == destination.name
+        assert (
+            result.narration.character_narrations[char1_id].projection["current_room"]
+            == destination.name
+        )
         storm_ticks = [
-            event for event in result.narration.events
+            event
+            for event in result.narration.events
             if event.event_type.value == "clock_tick" and event.clock_name == "storm"
         ]
         assert len(storm_ticks) == 1
@@ -494,36 +498,36 @@ class TestRoundLoop:
 
     def test_run_round_updates_session_metadata(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
-        
+
         loop = RoundLoop(session_store=session_store)
         result = loop.run_round(session_id)
-        
+
         # Check session metadata updated
         session_meta = session_store.get_session(session_id)
         assert session_meta.current_round == 1
         assert session_meta.status == "active"
-    
+
     def test_multiple_rounds_work(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
-        
+
         loop = RoundLoop(session_store=session_store)
-        
+
         # Run 3 rounds
         for i in range(3):
             result = loop.run_round(session_id)
             assert result.success is True
             assert result.round_number == i + 1
-        
+
         # Verify final state
         state = session_store.load_game_state(session_id)
         assert state.round_number == 3
-    
+
     def test_round_result_has_correct_structure(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
-        
+
         loop = RoundLoop(session_store=session_store)
         result = loop.run_round(session_id)
-        
+
         assert isinstance(result.session_id, str)  # SessionId is str alias
         assert isinstance(result.round_number, int)
         assert isinstance(result.events_generated, int)
@@ -534,39 +538,39 @@ class TestRoundLoop:
 
 class TestPublish:
     """Tests for publish (stub)."""
-    
+
     def test_publish_narration_runs_without_error(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         intents = collect_intents(str(session_id), 1, state)
         events = resolve_intents(state, intents)
         narration = narrate_events(events, state, 1)
-        
+
         # Should not raise
         publish_narration(narration)
 
 
 class TestSimultaneousActions:
     """Tests for simultaneous action resolution order."""
-    
+
     def test_move_then_communicate_then_investigate(self, test_setup):
         """Verify priority: move (1) -> communicate (2) -> investigate (3)."""
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
-        
+
         # Create one of each type
         room2_id = list(state.rooms.values())[1].room_id
         room1_id = list(state.rooms.values())[0].room_id
         prop_id = list(state.props.values())[0].prop_id
-        
+
         move_intent = ActionDraft(
             action_type=ActionType.MOVE,
             actor_id=char1_id,
             target_id=str(room2_id),
             elaboration="Move to room 2",
         )
-        
+
         shout_intent = ActionDraft(
             action_type=ActionType.SHOUT,
             actor_id=char2_id,
@@ -574,17 +578,17 @@ class TestSimultaneousActions:
             elaboration="Hello!",
             parameters={"message": "Hello there!"},
         )
-        
+
         examine_intent = ActionDraft(
             action_type=ActionType.EXAMINE,
             actor_id=char2_id,
             target_id=str(prop_id),
             elaboration="Examine journal",
         )
-        
+
         intents = {char1_id: move_intent, char2_id: shout_intent}
         events = resolve_intents(state, intents)
-        
+
         # Check ordering in action events
         action_events = [e for e in events if e.event_type.value in ("move", "shout")]
         move_idx = next(i for i, e in enumerate(action_events) if e.event_type.value == "move")
