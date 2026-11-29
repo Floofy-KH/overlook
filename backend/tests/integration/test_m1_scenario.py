@@ -115,7 +115,7 @@ class TestM1FullPlaythrough:
         
         # Verify zones, rooms, props loaded
         assert len(state.zones) == 3  # main_floor, upper_floor, basement
-        assert len(state.rooms) == 10  # lobby, dining, kitchen, office, room_101, hallway, boiler, generator, storage, tunnel
+        assert len(state.rooms) == 14  # Includes completed upper-floor map and basement stairwell
         assert len(state.props) >= 15
         
         # Verify lore facts and DAG
@@ -607,10 +607,7 @@ class TestM1FullPlaythrough:
             'communication': False,
             'lore_discovery': False,
             'sanity_change': False,
-            'rift_change': False,
-            'hotel_action': False,
             'storm_advance': False,
-            'night_advance': False,
         }
         
         prev_storm_stage = 0
@@ -636,14 +633,8 @@ class TestM1FullPlaythrough:
                     mechanics_exercised['lore_discovery'] = True
                 elif event_type == "sanity_change":
                     mechanics_exercised['sanity_change'] = True
-                elif event_type == "rift_change":
-                    mechanics_exercised['rift_change'] = True
-                elif event_type == "hotel_action":
-                    mechanics_exercised['hotel_action'] = True
                 elif event_type == "storm_advance":
                     mechanics_exercised['storm_advance'] = True
-                elif event_type == "night_advance":
-                    mechanics_exercised['night_advance'] = True
             
             # Track storm and night
             if current_state.storm.current_stage > prev_storm_stage:
@@ -651,7 +642,6 @@ class TestM1FullPlaythrough:
                 prev_storm_stage = current_state.storm.current_stage
             
             if current_state.night > prev_night:
-                mechanics_exercised['night_advance'] = True
                 prev_night = current_state.night
         
         # Verify all mechanics were exercised

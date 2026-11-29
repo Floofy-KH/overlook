@@ -27,7 +27,7 @@ zones:
   - zone_id: "main_floor"
     name: "Main Floor"
     description: "Lobby, dining room, kitchen, office."
-    room_ids: ["lobby", "dining", "kitchen", "office"]
+    room_ids: ["lobby", "dining", "kitchen", "office", "basement_stairs"]
     hotel_activity_level: 10
     connected_zone_ids: ["upper_floor", "basement"]
     is_accessible: true
@@ -65,6 +65,7 @@ rooms:
       north: "dining"
       east: "office"
       up: "hallway"
+      south: "basement_stairs"
     hotel_activity_modifier: 0
     secrets: []
     temperature: 65
@@ -118,6 +119,23 @@ rooms:
     secrets: ["hidden_compartment"]
     temperature: 66
     lighting: "electric"
+  - room_id: "basement_stairs"
+    zone_id: "main_floor"
+    name: "Basement Stairwell"
+    description: "A narrow service stairwell descends from the lobby to the basement."
+    condition: "dusty"
+    prop_ids: []
+    hazard: "none"
+    hazard_severity: 0
+    is_locked: false
+    lock_description: ""
+    connected_room_ids:
+      north: "lobby"
+      down: "generator"
+    hotel_activity_modifier: 0
+    secrets: []
+    temperature: 62
+    lighting: "electric"
   - room_id: "room_101"
     zone_id: "upper_floor"
     name: "Room 101"
@@ -154,6 +172,54 @@ rooms:
     secrets: []
     temperature: 58
     lighting: "candle"
+  - room_id: "room_102"
+    zone_id: "upper_floor"
+    name: "Room 102"
+    description: "An empty guest room with a view of the lake."
+    condition: "dusty"
+    prop_ids: []
+    hazard: "none"
+    hazard_severity: 0
+    is_locked: false
+    lock_description: ""
+    connected_room_ids:
+      hallway: "hallway"
+    hotel_activity_modifier: 0
+    secrets: []
+    temperature: 60
+    lighting: "electric"
+  - room_id: "room_103"
+    zone_id: "upper_floor"
+    name: "Room 103"
+    description: "A guest room sealed since the previous winter."
+    condition: "dusty"
+    prop_ids: []
+    hazard: "none"
+    hazard_severity: 0
+    is_locked: false
+    lock_description: ""
+    connected_room_ids:
+      hallway: "hallway"
+    hotel_activity_modifier: 0
+    secrets: []
+    temperature: 58
+    lighting: "electric"
+  - room_id: "linen"
+    zone_id: "upper_floor"
+    name: "Linen Closet"
+    description: "Shelves of folded sheets and towels line the narrow closet."
+    condition: "pristine"
+    prop_ids: []
+    hazard: "none"
+    hazard_severity: 0
+    is_locked: false
+    lock_description: ""
+    connected_room_ids:
+      hallway: "hallway"
+    hotel_activity_modifier: 0
+    secrets: []
+    temperature: 61
+    lighting: "electric"
   - room_id: "boiler"
     zone_id: "basement"
     name: "Boiler Room"
@@ -184,6 +250,7 @@ rooms:
     connected_room_ids:
       down: "boiler"
       storage: "storage"
+      stairs: "basement_stairs"
     hotel_activity_modifier: 0
     secrets: []
     temperature: 70
