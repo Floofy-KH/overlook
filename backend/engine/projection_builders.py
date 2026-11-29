@@ -36,11 +36,39 @@ def build_location_projection(state: GameState, character: CharacterSheet) -> di
     adjacent_room_ids = []
     if room:
         adjacent_room_ids = list(room.connected_room_ids.values())
+
+    visited_room_ids = {character.location.room_id}
+    room_visit_path = []
+    for event in state.event_log:
+        if getattr(event, "actor_id", None) != character.character_id or event.event_type.value != "move":
+            continue
+        from_room = getattr(event, "from_room", None)
+        to_room = getattr(event, "to_room", None)
+        if from_room is not None:
+            visited_room_ids.add(from_room)
+        if to_room is not None:
+            visited_room_ids.add(to_room)
+        if from_room is None or to_room is None:
+            continue
+        if not room_visit_path:
+            room_visit_path.append(from_room)
+        if room_visit_path[-1] == from_room:
+            room_visit_path.append(to_room)
+        elif len(room_visit_path) > 1 and room_visit_path[-2] == to_room:
+            room_visit_path.pop()
+        else:
+            room_visit_path = [from_room, to_room]
+    if not room_visit_path:
+        room_visit_path = [character.location.room_id]
+    elif room_visit_path[-1] != character.location.room_id:
+        room_visit_path.append(character.location.room_id)
     
     return {
         "room_id": character.location.room_id,
         "zone_id": character.location.zone_id,
         "adjacent_room_ids": adjacent_room_ids,
+        "visited_room_ids": sorted(visited_room_ids, key=str),
+        "room_visit_path": room_visit_path,
         "room_name": room.name if room else "Unknown",
         "zone_name": zone.name if zone else "Unknown",
     }
@@ -218,13 +246,20 @@ def build_action_history(state: GameState, character: CharacterSheet, limit: int
     for event in reversed(state.event_log):
         if len(actions) >= limit:
             break
-        if event.actor_id == character.character_id:
-            actions.append({
-                "event_type": event.event_type.value,
-                "round_number": event.round_number,
-                "elaboration": getattr(event, 'elaboration', ''),
-                "target_id": getattr(event, 'target_id', None),
-            })
+        if getattr(event, "actor_id", None) != character.character_id:
+            continue
+        action_type = getattr(event, "action_type", None)
+        if not action_type and getattr(event.event_type, "value", None) == "talk":
+            action_type = "talk"
+        if not action_type:
+            continue
+        actions.append({
+            "event_type": event.event_type.value,
+            "action_type": action_type,
+            "round_number": event.round_number,
+            "elaboration": getattr(event, "elaboration", ""),
+            "target_id": getattr(event, "target_id", None),
+        })
     return list(reversed(actions))  # Chronological order
 
 

@@ -503,7 +503,12 @@ class GameState(BaseModel):
         """Get character by ID (PC or NPC)."""
         if character_id in self.characters:
             return self.characters[character_id]
-        return self.npcs.get(character_id)
+        if character_id in self.npcs:
+            return self.npcs[character_id]
+        return next(
+            (npc for npc in self.npcs.values() if npc.character_id == character_id),
+            None,
+        )
 
     def get_player_character(self, player_id: PlayerId) -> Optional[CharacterSheet]:
         """Get the character controlled by a player."""

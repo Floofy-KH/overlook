@@ -29,9 +29,9 @@ from backend.engine.projections import CharacterProjection
 # Priority constants (lower = higher priority)
 PRIORITY_NPC_COMMUNICATION = 10
 PRIORITY_SAFETY = 20
-PRIORITY_INVESTIGATION = 22
-PRIORITY_PC_COMMUNICATION = 25
-PRIORITY_RIFT_REDUCTION = 30
+PRIORITY_RIFT_REDUCTION = 25
+PRIORITY_INVESTIGATION = 30
+PRIORITY_PC_COMMUNICATION = 35
 PRIORITY_REST = 50
 
 
@@ -54,6 +54,8 @@ class ActionContext:
     visible_characters: list[CharacterSheet]
     visible_npcs: list[CharacterSheet]
     adjacent_room_ids: list[RoomId]
+    visited_room_ids: list[RoomId]
+    room_visit_path: list[RoomId]
 
     # Knowledge
     known_facts: list[dict]
@@ -97,6 +99,8 @@ def build_action_context(projection: CharacterProjection) -> ActionContext:
         visible_characters=projection.visible_characters,
         visible_npcs=projection.visible_npcs,
         adjacent_room_ids=projection.location.get("adjacent_room_ids", []),
+        visited_room_ids=projection.location.get("visited_room_ids", [projection.location["room_id"]]),
+        room_visit_path=projection.location.get("room_visit_path", [projection.location["room_id"]]),
         known_facts=projection.known_facts,
         pending_revelations=projection.pending_revelations,
         hotel_tension=projection.hotel_tension,
@@ -157,35 +161,18 @@ def _choose_room_for_pending_revelations(context: ActionContext, seed: str) -> R
     # Get the fact IDs we're looking for
     pending_fact_ids = {p["fact_id"] for p in context.pending_revelations}
     
-    # For now, use a simple heuristic: if we know which room a pending fact is in
-    # (from the fact's location_requirements), prefer adjacent rooms that get us closer.
-    # Since we don't have full map access in projection, fall back to deterministic choice.
-    # But we CAN use the fact that we know which room we're in and which adjacent rooms exist.
-    # 
-    # A better approach: check if any adjacent room has the same name/zone as a pending fact's
-    # required location. Since we don't have full map in projection, we'll use a simple
-    # deterministic approach that's consistent.
-    # 
-    # For M1, we know the map structure. Let's use the location info from pending revelations.
-    # The pending_revelations dict includes the fact title, and we know from scenario
-    # which rooms have which props.
-    # 
-    # Simple approach: prioritize adjacent rooms that are NOT the room we just came from.
-    # This reduces oscillation.
-    
-    # Track last room from action_history to avoid backtracking
-    last_room = None
-    for action in context.action_history:
-        if action.get("event_type") == "move":
-            last_room = action.get("target_id")
-            break
-    
-    # Filter out the room we just came from
-    candidates = [r for r in context.adjacent_room_ids if r != last_room]
+    # Prefer rooms not yet visited by this character; room IDs come from the
+    # sanitized location projection, not raw game state.
+    visited = set(context.visited_room_ids)
+    candidates = [room_id for room_id in context.adjacent_room_ids if room_id not in visited]
+    if not candidates:
+        previous_room = context.room_visit_path[-2] if len(context.room_visit_path) > 1 else None
+        candidates = [room_id for room_id in context.adjacent_room_ids if room_id != previous_room]
     if not candidates:
         candidates = context.adjacent_room_ids
-    
-    return _deterministic_choice(candidates, f"{seed}:move_toward_revelations")
+
+    # Stable ordering makes exploration/replay independent of process hash seeds.
+    return sorted(candidates, key=str)[0] if candidates else None
 
 
 def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
@@ -194,30 +181,19 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
 
     Returns (priority, ActionDraft) where lower priority = higher urgency.
     Policy priority order:
-    1. NPC Communication (if NPC in same room) - PRIORITY_NPC_COMMUNICATION
-    2. Safety (if sanity < 30) - PRIORITY_SAFETY
+    1. Safety (if sanity < 30) - PRIORITY_SAFETY
+    2. Rift Reduction (if rift with ally > 50) - PRIORITY_RIFT_REDUCTION
     3. Investigation for pending revelations in current room - PRIORITY_INVESTIGATION
-    4. Investigation for pending revelations (not in current room, so move) - PRIORITY_INVESTIGATION
-    5. PC Communication (if another PC in same room) - PRIORITY_PC_COMMUNICATION
-    6. Rift Reduction (if rift with ally > 50) - PRIORITY_RIFT_REDUCTION
-    7. Move to adjacent unexplored room - PRIORITY_INVESTIGATION
+    4. PC Communication (once between exploration actions) - PRIORITY_PC_COMMUNICATION
+    5. Investigation for pending revelations (not in current room, so move) - PRIORITY_INVESTIGATION
+    6. Move to adjacent unexplored room - PRIORITY_INVESTIGATION
+    7. NPC Communication if no other priority
     8. Rest - PRIORITY_REST
     """
     context = build_action_context(projection)
     seed = _get_projection_hash(projection)
 
-    # PRIORITY 1: NPC Communication - if NPC in same room, talk to them
-    if context.visible_npcs:
-        npc = _deterministic_choice(context.visible_npcs, f"{seed}:npc")
-        return PRIORITY_NPC_COMMUNICATION, ActionDraft(
-            action_type=ActionType.TALK,
-            actor_id=context.character_id,
-            target_id=npc.character_id,
-            elaboration=f"Talk to {npc.name}",
-            parameters={"topic": "investigation"},
-        )
-
-    # PRIORITY 2: Safety - if sanity < 30, prioritize moving to safe room
+    # PRIORITY 1: Safety - if sanity < 30, prioritize moving to safe room
     if context.sanity_value < 30:
         safe_rooms = []
         for room_id in context.adjacent_room_ids:
@@ -232,7 +208,20 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
                 parameters={},
             )
 
-    # PRIORITY 3: Investigation for pending revelations in current room
+    # PRIORITY 3: Rift Reduction - if rift with ally > 50 (HOSTILE/DISTANT), communicate
+    for target_id, rift_level in context.rift_levels.items():
+        if rift_level in (RiftLevel.DISTANT, RiftLevel.HOSTILE):
+            for char in context.visible_characters:
+                if char.character_id == target_id:
+                    return PRIORITY_RIFT_REDUCTION, ActionDraft(
+                        action_type=ActionType.TALK,
+                        actor_id=context.character_id,
+                        target_id=target_id,
+                        elaboration=f"Mend rift with {char.name}",
+                        parameters={"topic": "reconcile"},
+                    )
+
+    # PRIORITY 4: Investigation for pending revelations in current room
     if _has_pending_revelation_in_room(context):
         for pending in context.pending_revelations:
             fact_id = pending["fact_id"]
@@ -246,9 +235,41 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
                         parameters={"focus": "detail"},
                     )
 
-    # PRIORITY 4: Investigation for pending revelations (not in current room, so move)
+    last_action = context.action_history[-1] if context.action_history else {}
+    last_action_type = last_action.get("action_type")
+    # NPC dialogue must be secondary to investigation and occur at most once
+    # before the Keeper resumes moving through the map.
+    npc_talked_recently = (
+        last_action_type == "talk"
+        and projection.round_number - last_action.get("round_number", projection.round_number) <= 1
+    )
+    if context.visible_npcs and not npc_talked_recently:
+        npc = _deterministic_choice(context.visible_npcs, f"{seed}:npc")
+        return PRIORITY_NPC_COMMUNICATION, ActionDraft(
+            action_type=ActionType.TALK,
+            actor_id=context.character_id,
+            target_id=npc.character_id,
+            elaboration=f"Talk to {npc.name}",
+            parameters={"topic": "investigation"},
+        )
+
+    # PRIORITY 4: Communicate once with a nearby PC, then move on to exploration.
+    pc_talked_recently = (
+        last_action_type == "talk"
+        and projection.round_number - last_action.get("round_number", projection.round_number) <= 1
+    )
+    if context.visible_characters and not pc_talked_recently:
+        other_pc = _deterministic_choice(context.visible_characters, f"{seed}:pc_talk")
+        return PRIORITY_PC_COMMUNICATION, ActionDraft(
+            action_type=ActionType.TALK,
+            actor_id=context.character_id,
+            target_id=other_pc.character_id,
+            elaboration=f"Talk to {other_pc.name}",
+            parameters={"topic": "investigation"},
+        )
+
+    # PRIORITY 6: Investigation for pending revelations (not in current room, so move)
     # Try to move toward rooms that have props with pending revelations
-    # This comes BEFORE PC Communication because PRIORITY_INVESTIGATION (22) < PRIORITY_PC_COMMUNICATION (25)
     if context.pending_revelations and context.activity_points > 0 and context.adjacent_room_ids:
         target_room = _choose_room_for_pending_revelations(context, seed)
         if target_room:
@@ -269,37 +290,15 @@ def decide_action(projection: CharacterProjection) -> tuple[int, ActionDraft]:
             parameters={},
         )
 
-    # PRIORITY 5: PC Communication - if another PC in same room, talk to them
-    # (Before moving away, try to share knowledge - they might have prerequisites we need)
-    if context.visible_characters:
-        other_pc = _deterministic_choice(context.visible_characters, f"{seed}:pc_talk")
-        return PRIORITY_PC_COMMUNICATION, ActionDraft(
-            action_type=ActionType.TALK,
-            actor_id=context.character_id,
-            target_id=other_pc.character_id,
-            elaboration=f"Talk to {other_pc.name}",
-            parameters={"topic": "investigation"},
-        )
-
-    # PRIORITY 6: Rift Reduction - if rift with ally > 50 (HOSTILE/DISTANT), communicate
-    for target_id, rift_level in context.rift_levels.items():
-        if rift_level in (RiftLevel.DISTANT, RiftLevel.HOSTILE):
-            for char in context.visible_characters:
-                if char.character_id == target_id:
-                    return PRIORITY_RIFT_REDUCTION, ActionDraft(
-                        action_type=ActionType.TALK,
-                        actor_id=context.character_id,
-                        target_id=target_id,
-                        elaboration=f"Mend rift with {char.name}",
-                        parameters={"topic": "reconcile"},
-                    )
-
     # PRIORITY 7: Move to adjacent unexplored room (if activity points > 0)
     # Also consider moving toward other PCs for potential communication
     if context.activity_points > 0 and context.adjacent_room_ids:
-        # If another PC is nearby (visible in adjacent room via projection?), move toward them
-        # For now, use deterministic choice but prefer rooms that aren't the one we came from
-        target_room = _deterministic_choice(context.adjacent_room_ids, f"{seed}:move")
+        # Prefer unvisited rooms so exploration eventually covers the map.
+        unvisited = [room_id for room_id in context.adjacent_room_ids if room_id not in context.visited_room_ids]
+        previous_room = context.room_visit_path[-2] if len(context.room_visit_path) > 1 else None
+        candidates = unvisited or [room_id for room_id in context.adjacent_room_ids if room_id != previous_room]
+        candidates = candidates or context.adjacent_room_ids
+        target_room = sorted(candidates, key=str)[0]
         return PRIORITY_INVESTIGATION, ActionDraft(
             action_type=ActionType.MOVE,
             actor_id=context.character_id,

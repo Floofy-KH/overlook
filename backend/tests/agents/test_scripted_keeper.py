@@ -74,6 +74,7 @@ from backend.agents.keeper.policy import (
     PRIORITY_INVESTIGATION,
     PRIORITY_SAFETY,
     PRIORITY_RIFT_REDUCTION,
+    PRIORITY_PC_COMMUNICATION,
     PRIORITY_REST,
 )
 
@@ -520,6 +521,46 @@ class TestPolicyPriorities:
         
         assert priority in (PRIORITY_INVESTIGATION, PRIORITY_REST)
     
+    def test_exploration_precedes_pc_communication(self):
+        state = create_test_state()
+        char1_id, char2_id = list(state.player_character_map.values())
+        char1 = state.characters[char1_id]
+        char2 = state.characters[char2_id]
+        char1 = char1.model_copy(update={
+            "location": char2.location,
+            "knowledge": KnowledgeSet(known_lore_facts=set(state.lore_facts)),
+        })
+        state = state.model_copy(update={"characters": {**state.characters, char1_id: char1}})
+
+        projection = build_projection(state, char1_id)
+        projection.location["adjacent_room_ids"] = []
+        projection.action_history.append({"event_type": "move", "action_type": "move"})
+        priority, action = decide_action(projection)
+        assert priority == PRIORITY_PC_COMMUNICATION
+        assert action.action_type == ActionType.TALK
+        assert action.target_id == char2_id
+
+    def test_pc_communication_remains_fallback_without_adjacent_rooms(self):
+        state = create_test_state()
+        char1_id, char2_id = list(state.player_character_map.values())
+        char1 = state.characters[char1_id]
+        char2 = state.characters[char2_id]
+        isolated_room = state.rooms[char2.location.room_id].model_copy(update={"connected_room_ids": {}})
+        char1 = char1.model_copy(update={
+            "location": char2.location,
+            "knowledge": KnowledgeSet(known_lore_facts=set(state.lore_facts)),
+        })
+        state = state.model_copy(update={
+            "characters": {**state.characters, char1_id: char1},
+            "rooms": {**state.rooms, isolated_room.room_id: isolated_room},
+            "hotel": HotelActorState(activity_points=0),
+        })
+
+        priority, action = decide_action(build_projection(state, char1_id))
+        assert priority == PRIORITY_PC_COMMUNICATION
+        assert action.action_type == ActionType.TALK
+        assert action.target_id == char2_id
+
     def test_rest_priority_when_no_activity_points(self):
         """If activity_points == 0, rest (priority 50)."""
         state = create_test_state()
