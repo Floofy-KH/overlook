@@ -16,6 +16,7 @@ from ..models import (
     CharacterId,
     RoomId,
     PropId,
+    Prop,
     ZoneId,
     NPCId,
     LoreFactId,

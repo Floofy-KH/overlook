@@ -11,6 +11,7 @@ from typing import Optional
 
 from ..engine.models import (
     GameState,
+    CharacterSheet,
     CharacterId,
     GameEvent,
     ProjectionContext,
@@ -23,7 +24,7 @@ from ..engine.models.projections import (
     build_narrator_projection,
 )
 from ..engine.models.ids import SessionId
-from datetime import datetime
+from datetime import UTC, datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +63,7 @@ def narrate_events(
     
     Returns structured NarrationPayload.
     """
-    timestamp = datetime.utcnow().isoformat()
+    timestamp = datetime.now(UTC).isoformat()
     
     # Build projections for all player characters
     character_narrations = {}
@@ -131,8 +132,16 @@ def _filter_witnessed_events(events: list[GameEvent], character_id: CharacterId)
         witness_ids = getattr(event, 'witness_ids', [])
         actor_id = getattr(event, 'actor_id', None)
         
-        # Character witnesses if they're in witness_ids or they're the actor
-        if character_id in witness_ids or character_id == actor_id:
+        # Explicit delivery/participant fields supplement event witness metadata.
+        recipients = set(witness_ids)
+        recipients.update(getattr(event, "heard_by", []))
+        recipients.update(getattr(event, "to_ids", []))
+        recipients.update(
+            getattr(event, field, None)
+            for field in ("target_id", "character_id", "reader_id")
+            if getattr(event, field, None) is not None
+        )
+        if character_id in recipients or character_id == actor_id:
             witnessed.append(event)
         # Also include public events (round start/end, storm advance, etc.)
         elif event.event_type.value in (
@@ -149,19 +158,44 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     event_type = event.event_type.value
     actor_id = getattr(event, 'actor_id', None)
     
+    # Keep private payloads out of summaries shown to uninvolved characters.
+    if event_type == "talk" and character_id not in {
+        getattr(event, "actor_id", None), getattr(event, "target_id", None)
+    }:
+        return "A private conversation occurred."
+    if event_type in {"phone", "share"} and character_id not in {
+        getattr(event, "actor_id", None), getattr(event, "target_id", None)
+    }:
+        return "A private interaction occurred."
+    if event_type in {"whisper", "show_thing"} and character_id != getattr(event, "target_id", None):
+        return "A private event occurred."
+
     summaries = {
         "move": lambda e: f"{_get_actor_name(e, character_id)} moved from {e.from_room} to {e.to_room}",
         "examine": lambda e: f"{_get_actor_name(e, character_id)} examined {e.target_id}" + 
                            (f" and found {len(e.revelations)} clues" if e.revelations else ""),
-        "talk": lambda e: f"{_get_actor_name(e, character_id)} talked to {e.target_id}" +
-                        (f" about {e.topic}" if e.topic else ""),
-        "shout": lambda e: f"{_get_actor_name(e, character_id)} shouted: \"{e.message}\"" +
-                         (f" (heard by {len(e.heard_by)})" if e.heard_by else " (no one heard)"),
-        "phone": lambda e: f"{_get_actor_name(e, character_id)} called {e.target_id}: \"{e.message}\"" +
-                         (" [LINE CUT]" if e.line_cut else ""),
-        "intercom": lambda e: f"{_get_actor_name(e, character_id)} announced on intercom ({e.zone_id}): \"{e.message}\"" +
-                            (f" (heard by {len(e.heard_by)})" if e.heard_by else ""),
-        "share": lambda e: f"{_get_actor_name(e, character_id)} shared knowledge with {e.target_id}",
+        "talk": lambda e: (
+            f"You talked to {e.target_id}" if character_id == e.actor_id
+            else "Someone talked to you"
+        ) + (f" about {e.topic}" if e.topic else ""),
+        "shout": lambda e: (
+            f"You shouted: \"{e.message}\"" if character_id == e.actor_id
+            else f"You heard a shout: \"{e.message}\""
+        ),
+        "phone": lambda e: (
+            f"You called {e.target_id}" if character_id == e.actor_id
+            else "You received a phone call"
+        ) + (" [LINE CUT]" if e.line_cut else ""),
+        "intercom": lambda e: (
+            f"You announced on the intercom ({e.zone_id}): \"{e.message}\""
+            if character_id == e.actor_id
+            else f"You heard an intercom announcement: \"{e.message}\""
+        ),
+        "share": lambda e: (
+            f"You shared knowledge with {e.target_id}"
+            if character_id == e.actor_id
+            else "Someone shared knowledge with you"
+        ),
         "use": lambda e: f"{_get_actor_name(e, character_id)} used {e.target_id}: {e.effect}",
         "read_journal": lambda e: f"{_get_actor_name(e, character_id)} read journal entry {e.journal_entry_id}",
         "whisper": lambda e: f"A whisper reached {e.target_id}: \"{e.content}\"" + 
@@ -185,7 +219,7 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     if summarizer:
         return summarizer(event)
     
-    return f"{event_type}: {event.model_dump()}"
+    return f"A {event_type.replace('_', ' ')} event occurred."
 
 
 def _get_actor_name(event: GameEvent, character_id: CharacterId) -> str:

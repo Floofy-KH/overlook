@@ -12,6 +12,7 @@ from typing import Optional
 from ..models import (
     GameState,
     CharacterSheet,
+    CharacterId,
     LoreFactId,
     LoreTier,
     LoreFact,

@@ -6,7 +6,7 @@ Pure domain models - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal, Optional
 from uuid import uuid4
@@ -474,8 +474,8 @@ class GameState(BaseModel):
     # Session state
     is_active: bool = True
     outcome: Optional[str] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = {"frozen": True}
 

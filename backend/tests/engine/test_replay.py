@@ -288,6 +288,9 @@ def create_complex_test_state() -> GameState:
         base_sanity_cost=15, base_rift_cost=10
     )
     
+    # Legacy callers may still use tuple keys; JSON persistence canonicalizes them.
+    assert "0,1" in dag.model_dump(mode="json")["tier_crossing_costs"]
+
     return GameState(
         session_id=session_id,
         scenario_id="test_replay",

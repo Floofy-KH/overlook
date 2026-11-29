@@ -9,7 +9,7 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Optional
 
 from backend.engine.models import (
@@ -150,7 +150,7 @@ def build_projection(
     return CharacterProjection(
         character_id=character_id,
         round_number=state.round_number,
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
         location=location,
         visible_props=visible_props,
         visible_characters=visible_characters,

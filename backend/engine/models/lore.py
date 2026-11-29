@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Annotated, Any, Callable, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_serializer, field_validator
 
 from .ids import LoreFactId, KnowledgeSliceId, LoreTier, new_lore_fact_id, new_knowledge_slice_id
 
@@ -177,6 +177,14 @@ class RevelationDAG(BaseModel):
     tier_crossing_costs: dict[str, TierCrossingCost] = Field(default_factory=dict)  # "from_tier,to_tier" -> cost
 
     model_config = {"frozen": False}
+
+    @field_serializer("tier_crossing_costs")
+    def serialize_tier_cost_keys(self, costs: dict[Any, TierCrossingCost]) -> dict[str, TierCrossingCost]:
+        """Serialize legacy tuple keys as stable JSON-safe tier-pair keys."""
+        return {
+            f"{key[0].value},{key[1].value}" if isinstance(key, tuple) else key: cost
+            for key, cost in costs.items()
+        }
 
     def add_fact(self, fact: LoreFact) -> None:
         """Add a fact to the DAG."""

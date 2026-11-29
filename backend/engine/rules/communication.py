@@ -19,6 +19,7 @@ from ..models import (
     SessionId,
     TraceId,
     PropType,
+    Room,
     Hazard,
 )
 from ..models.events import (

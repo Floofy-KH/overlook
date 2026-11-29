@@ -7,7 +7,7 @@ State = fold(events). Replay must be deterministic.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal, Optional, Union
 from uuid import uuid4
@@ -96,7 +96,7 @@ class BaseEvent(BaseModel):
     event_type: EventType
     session_id: SessionId
     trace_id: TraceId = Field(default_factory=new_trace_id)
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     round_number: int = 0
     actor_id: Optional[CharacterId] = None  # Character who performed the action
     witness_ids: list[CharacterId] = Field(default_factory=list)  # Characters who perceived this

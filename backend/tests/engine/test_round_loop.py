@@ -276,7 +276,41 @@ class TestResolution:
         move_idx = next(i for i, e in enumerate(action_events) if e.event_type.value == "move")
         examine_idx = next(i for i, e in enumerate(action_events) if e.event_type.value == "examine")
         assert move_idx < examine_idx
-    
+
+    def test_move_resolves_before_talk_and_updates_validation_state(self, test_setup):
+        from backend.engine.models.events import TalkEvent
+
+        session_store, session_id, char1_id, char2_id, _, _ = test_setup
+        state = session_store.load_game_state(session_id)
+        room2 = list(state.rooms.values())[1]
+        char2 = state.characters[char2_id].model_copy(
+            update={"location": Location(room_id=room2.room_id, zone_id=room2.zone_id)}
+        )
+        state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
+        intents = {
+            char1_id: ActionDraft(
+                action_type=ActionType.MOVE,
+                actor_id=char1_id,
+                target_id=str(room2.room_id),
+            ),
+            char2_id: ActionDraft(
+                action_type=ActionType.TALK,
+                actor_id=char2_id,
+                target_id=str(char1_id),
+                elaboration="We need to compare notes.",
+            ),
+        }
+
+        events = resolve_intents(state, intents)
+
+        assert any(event.event_type.value == "move" for event in events)
+        assert any(isinstance(event, TalkEvent) for event in events)
+        assert not any(
+            getattr(event, "success", True) is False
+            and getattr(event, "actor_id", None) == char2_id
+            for event in events
+        )
+
     def test_validation_errors_create_events(self, test_setup):
         """Invalid intents should generate error events, not crash."""
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
@@ -296,6 +330,28 @@ class TestResolution:
         # Should have error event
         error_events = [e for e in events if hasattr(e, 'success') and e.success is False]
         assert len(error_events) > 0
+
+    def test_private_hotel_events_are_only_visible_to_the_target(self, test_setup):
+        from backend.engine.models.events import WhisperEvent
+        from backend.engine.models.ids import new_trace_id
+        from backend.gateway.narration import _filter_witnessed_events, _summarize_event
+
+        _, session_id, char1_id, char2_id, _, _ = test_setup
+        whisper = WhisperEvent(
+            session_id=session_id,
+            trace_id=new_trace_id(),
+            target_id=char1_id,
+            content="behind the boiler",
+            is_true=False,
+            hotel_action_type="whisper",
+            activity_points_spent=1,
+            remaining_activity_points=0,
+        )
+
+        assert _filter_witnessed_events([whisper], char1_id) == [whisper]
+        assert _filter_witnessed_events([whisper], char2_id) == []
+        assert "behind the boiler" in _summarize_event(whisper, char1_id)
+        assert "behind the boiler" not in _summarize_event(whisper, char2_id)
 
 
 class TestNarration:
@@ -338,6 +394,26 @@ class TestNarration:
         assert "visible_props" in char_narration.projection
         assert "known_lore_count" in char_narration.projection
     
+    def test_talk_event_is_visible_only_to_its_participants(self, test_setup):
+        from backend.engine.models.events import TalkEvent
+        from backend.engine.models.ids import new_trace_id
+        from backend.gateway.narration import _filter_witnessed_events, _summarize_event
+
+        _, session_id, char1_id, char2_id, _, _ = test_setup
+        talk = TalkEvent(
+            session_id=session_id,
+            trace_id=new_trace_id(),
+            actor_id=char1_id,
+            target_id=char2_id,
+            topic="the ledger",
+        )
+
+        assert _filter_witnessed_events([talk], char1_id) == [talk]
+        assert _filter_witnessed_events([talk], char2_id) == [talk]
+        assert _filter_witnessed_events([talk], "unrelated") == []
+        assert "the ledger" not in _summarize_event(talk, "unrelated")
+        assert _summarize_event(talk, char2_id) == "Someone talked to you about the ledger"
+
     def test_event_summaries_are_strings(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
@@ -384,6 +460,38 @@ class TestRoundLoop:
         events = event_store.load_events(session_id)
         assert len(events) > 0
     
+    def test_run_round_narrates_post_action_projection(self, test_setup, monkeypatch):
+        import backend.gateway.rounds as rounds_module
+
+        session_store, session_id, char1_id, _, _, _ = test_setup
+        state = session_store.load_game_state(session_id)
+        destination = list(state.rooms.values())[1]
+        monkeypatch.setattr(
+            rounds_module,
+            "collect_intents",
+            lambda **kwargs: {
+                char1_id: ActionDraft(
+                    action_type=ActionType.MOVE,
+                    actor_id=char1_id,
+                    target_id=str(destination.room_id),
+                )
+            },
+        )
+
+        result = RoundLoop(session_store=session_store).run_round(session_id)
+
+        assert result.success
+        assert result.narration.character_narrations[char1_id].projection["current_room"] == destination.name
+        storm_ticks = [
+            event for event in result.narration.events
+            if event.event_type.value == "clock_tick" and event.clock_name == "storm"
+        ]
+        assert len(storm_ticks) == 1
+        assert session_store.get_event_store().load_latest_snapshot(session_id)[1] == 0
+        for _ in range(9):
+            assert RoundLoop(session_store=session_store).run_round(session_id).success
+        assert session_store.get_event_store().load_latest_snapshot(session_id)[1] == 10
+
     def test_run_round_updates_session_metadata(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         

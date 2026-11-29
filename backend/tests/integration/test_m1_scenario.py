@@ -169,7 +169,6 @@ class TestM1FullPlaythrough:
         assert final_state is not None
         assert final_state.round_number == 20
         
-        return final_state, round_results
 
     def test_both_pcs_act_each_round(self, session_store, initial_state):
         """Verify both player characters act each round."""
@@ -535,6 +534,7 @@ class TestM1FullPlaythrough:
         replayed_state = fold_events(tuple(all_events), initial_state)
         
         # Compare key state fields
+        assert replayed_state.model_dump(mode="json") == final_state_1.model_dump(mode="json")
         assert replayed_state.session_id == final_state_1.session_id
         assert replayed_state.scenario_id == final_state_1.scenario_id
         assert replayed_state.round_number == final_state_1.round_number

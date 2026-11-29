@@ -38,12 +38,16 @@ dev-dependencies = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+[tool.ruff.lint]
 select = ["E", "F", "I", "UP", "W", "B", "C4", "PTH", "T20"]
 ignore = []
 
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.mypy]
 python_version = "3.12"

@@ -9,7 +9,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -121,7 +121,7 @@ class EventStore:
                     event.round_number,
                     event.event_type.value,
                     event.model_dump_json(),
-                    event.timestamp.isoformat() if event.timestamp else datetime.utcnow().isoformat(),
+                    event.timestamp.isoformat() if event.timestamp else datetime.now(UTC).isoformat(),
                 ),
             )
 
@@ -143,7 +143,7 @@ class EventStore:
                         e.round_number,
                         e.event_type.value,
                         e.model_dump_json(),
-                        e.timestamp.isoformat() if e.timestamp else datetime.utcnow().isoformat(),
+                        e.timestamp.isoformat() if e.timestamp else datetime.now(UTC).isoformat(),
                     )
                     for e in events
                 ],
@@ -189,7 +189,7 @@ class EventStore:
                     str(session_id),
                     round_number,
                     state.model_dump_json(),
-                    datetime.utcnow().isoformat(),
+                    datetime.now(UTC).isoformat(),
                 ),
             )
 

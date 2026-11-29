@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ..engine.models import GameState, SessionId, CharacterId
+from ..engine.events import fold_events
 from ..engine.persistence import EventStore
 from ..gateway.persistence import SessionStore
 
@@ -17,7 +18,6 @@ from .intent_collector import collect_intents
 from .resolution import (
     resolve_intents,
     apply_hotel_actions,
-    apply_clock_ticks,
     apply_round_end,
 )
 from .narration import narrate_events, NarrationPayload
@@ -43,11 +43,10 @@ class RoundLoop:
     1. Collect intents from all characters (scripted keeper for M1)
     2. Resolve intents (validate + apply in priority order)
     3. Apply hotel actor actions
-    4. Apply clock ticks
-    5. Apply round end
-    6. Narrate events
-    7. Persist events and state
-    8. Publish to players/agents
+    4. Apply round end and clock ticks
+    5. Narrate from the completed state
+    6. Persist events and state
+    7. Publish to players/agents
     """
 
     def __init__(
@@ -91,8 +90,7 @@ class RoundLoop:
             
             all_events = [round_start_event]
             
-            # Update state round number (using model_copy since state is frozen)
-            state = state.model_copy(update={"round_number": round_number})
+            state = fold_events((round_start_event,), state)
             
             # ============================================================
             # 2. COLLECT INTENTS
@@ -109,27 +107,24 @@ class RoundLoop:
             # ============================================================
             intent_events = resolve_intents(state, intents, keeper_fn=None)
             all_events.extend(intent_events)
+            state = fold_events(tuple(intent_events), state)
             
             # ============================================================
             # 4. APPLY HOTEL ACTIONS
             # ============================================================
             hotel_events = apply_hotel_actions(state, round_number)
             all_events.extend(hotel_events)
+            state = fold_events(tuple(hotel_events), state)
             
             # ============================================================
-            # 5. APPLY CLOCK TICKS
-            # ============================================================
-            clock_events = apply_clock_ticks(state, round_number)
-            all_events.extend(clock_events)
-            
-            # ============================================================
-            # 6. APPLY ROUND END
+            # 5. APPLY ROUND END AND CLOCK TICKS
             # ============================================================
             actions_processed = len([e for e in intent_events if e.event_type.value in (
                 "move", "examine", "talk", "shout", "phone", "intercom", "share", "use", "read_journal"
             )])
             round_end_events = apply_round_end(state, round_number, actions_processed)
             all_events.extend(round_end_events)
+            state = fold_events(tuple(round_end_events), state)
             
             # ============================================================
             # 7. NARRATE EVENTS
@@ -137,16 +132,17 @@ class RoundLoop:
             narration = narrate_events(all_events, state, round_number)
             
             # ============================================================
-            # 8. FOLD EVENTS INTO STATE (replay to get updated state)
+            # 8. SELECT SNAPSHOT CADENCE
             # ============================================================
-            from ..engine.events import fold_events
-            state = fold_events(tuple(all_events), state)
+            should_snapshot = (
+                round_number == 0 or self.event_store.should_snapshot(round_number)
+            )
             
             # ============================================================
             # 9. PERSIST EVENTS AND STATE
             # ============================================================
             self.event_store.save_events(all_events)
-            self.session_store.save_game_state(state)
+            self.session_store.save_game_state(state, snapshot=should_snapshot)
             
             # ============================================================
             # 10. PUBLISH

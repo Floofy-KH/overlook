@@ -10,7 +10,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -156,7 +156,7 @@ class SessionStore:
     ) -> SessionMetadata:
         """Create a new game session."""
         sid = session_id or new_session_id()
-        now = datetime.utcnow()
+        now = datetime.now(UTC)
         
         with self._connect() as conn:
             conn.execute(
@@ -206,7 +206,7 @@ class SessionStore:
         if not updates:
             return self.get_session(session_id)
         
-        updates["updated_at"] = datetime.utcnow().isoformat()
+        updates["updated_at"] = datetime.now(UTC).isoformat()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [str(session_id)]
         
@@ -265,7 +265,7 @@ class SessionStore:
     ) -> PlayerSessionInfo:
         """Add a player to a session."""
         pid = player_id or new_player_id()
-        now = datetime.utcnow()
+        now = datetime.now(UTC)
         
         with self._connect() as conn:
             conn.execute(
@@ -375,11 +375,10 @@ class SessionStore:
     # Game State Integration (delegates to EventStore)
     # =========================================================================
 
-    def save_game_state(self, state: GameState) -> None:
-        """Save game state via EventStore (snapshot at intervals, always save initial state)."""
+    def save_game_state(self, state: GameState, *, snapshot: bool = True) -> None:
+        """Save metadata and optionally persist an explicit state snapshot."""
         if self.config.event_store:
-            # Always save snapshot for initial state (round 0) or at intervals
-            if state.round_number == 0 or self.config.event_store.should_snapshot(state.round_number):
+            if snapshot:
                 self.config.event_store.save_snapshot(
                     state.session_id,
                     state.round_number,
