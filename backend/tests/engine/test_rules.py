@@ -16,6 +16,7 @@ from backend.engine.models import (
     EventId,
     TraceId,
     ActionType,
+    ValidatedExamineAction,
     WorldTruth,
     Location,
     RoomCondition,
@@ -51,6 +52,9 @@ from backend.engine.models.state import (
     JournalEntry,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
+from backend.engine.events import fold_events
+from backend.engine.models.events import RiftEvent
+from backend.engine.apply import apply_action
 from backend.engine.rules import (
     evaluate_revelations,
     get_revealable_facts,
@@ -188,6 +192,45 @@ def create_test_state() -> GameState:
 class TestRevelationRules:
     """Test revelation DAG evaluation and tier crossing."""
 
+    def test_revelation_rift_cost_creates_relationship_when_none_exists(self):
+        state = create_test_state()
+        actor_id = next(iter(state.characters))
+        actor = state.characters[actor_id]
+        target_id = new_character_id()
+        target = CharacterSheet(
+            character_id=target_id,
+            player_id=new_player_id(),
+            name="Other Character",
+            archetype="historian",
+            location=actor.location,
+        )
+        actor = actor.model_copy(update={
+            "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")}),
+            "rift": {},
+        })
+        fact = state.lore_facts[LoreFactId("lore_2")].model_copy(
+            update={"rift_cost": 7, "tier": LoreTier.TIER_0}
+        )
+        dag = state.revelation_dag
+        dag.nodes[LoreFactId("lore_2")] = fact
+        state = state.model_copy(update={
+            "characters": {actor_id: actor, target_id: target},
+            "lore_facts": {**state.lore_facts, LoreFactId("lore_2"): fact},
+            "revelation_dag": dag,
+        })
+
+        events = apply_action(
+            ValidatedExamineAction(actor_id=actor_id, target_id=actor.location.room_id),
+            state,
+        )
+
+        rift_events = [event for event in events if isinstance(event, RiftEvent)]
+        assert len(rift_events) == 1
+        assert rift_events[0].target_id == target_id
+        assert rift_events[0].current_rift == 7
+        folded = fold_events(tuple(events), state)
+        assert folded.characters[actor_id].rift[target_id] == 7
+
     def test_get_revealable_facts_no_prereqs(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
@@ -208,6 +251,37 @@ class TestRevelationRules:
         
         revealable = get_revealable_facts(char, state)
         assert LoreFactId("lore_2") in revealable
+
+    def test_tier_crossing_rift_cost_creates_relationship_when_none_exists(self):
+        state = create_test_state()
+        actor_id = next(iter(state.characters))
+        actor = state.characters[actor_id].model_copy(update={
+            "knowledge": KnowledgeSet(known_lore_facts={LoreFactId("lore_1")}),
+            "rift": {},
+        })
+        target_id = new_character_id()
+        target = CharacterSheet(
+            character_id=target_id,
+            player_id=new_player_id(),
+            name="Other Character",
+            archetype="historian",
+            location=actor.location,
+        )
+        state = state.model_copy(update={
+            "characters": {actor_id: actor, target_id: target},
+        })
+
+        events = apply_action(
+            ValidatedExamineAction(actor_id=actor_id, target_id=actor.location.room_id),
+            state,
+        )
+
+        rift_events = [event for event in events if isinstance(event, RiftEvent)]
+        assert len(rift_events) == 1
+        assert rift_events[0].target_id == target_id
+        assert rift_events[0].current_rift == 2
+        folded = fold_events(tuple(events), state)
+        assert folded.characters[actor_id].rift[target_id] == 2
 
     def test_evaluate_revelations_returns_result(self):
         state = create_test_state()
@@ -428,6 +502,29 @@ class TestClockRules:
         assert "wind_howls" in result.effects
         assert result.event is not None
 
+    def test_storm_ticks_each_round_and_advances_on_threshold(self):
+        state = create_test_state()
+        initial_stage = state.storm.current_stage
+
+        first = tick_clocks(state, 1)
+        assert [event.event_type.value for event in first.events] == ["clock_tick"]
+        assert first.storm_advanced is False
+        state = fold_events(tuple(first.events), state)
+        assert state.storm.rounds_at_stage == 1
+
+        second = tick_clocks(state, 2)
+        assert [event.event_type.value for event in second.events] == ["clock_tick"]
+        assert second.storm_advanced is False
+        state = fold_events(tuple(second.events), state)
+        assert state.storm.rounds_at_stage == 2
+
+        third = tick_clocks(state, 3)
+        assert [event.event_type.value for event in third.events] == ["clock_tick", "storm_advance"]
+        assert third.storm_advanced is True
+        state = fold_events(tuple(third.events), state)
+        assert state.storm.current_stage == initial_stage + 1
+        assert state.storm.rounds_at_stage == 0
+
     def test_advance_storm_max_stage(self):
         state = create_test_state()
         state = state.model_copy(update={
@@ -473,7 +570,10 @@ class TestClockRules:
         result = tick_clocks(state, 1)
         assert len(result.events) >= 1  # At least clock tick
         # Find clock tick event
-        clock_events = [e for e in result.events if e.event_type.value == "clock_tick"]
+        clock_events = [
+            event for event in result.events
+            if event.event_type.value == "clock_tick" and event.clock_name == "test_clock"
+        ]
         assert len(clock_events) == 1
         assert clock_events[0].old_value == 5
         assert clock_events[0].new_value == 6

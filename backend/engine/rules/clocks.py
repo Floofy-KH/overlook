@@ -71,10 +71,9 @@ def tick_clocks(
     night_advanced = False
 
     # Tick storm clock (advances based on rounds at stage)
-    storm_event = _tick_storm_clock(state, round_number)
-    if storm_event:
-        events.append(storm_event)
-        storm_advanced = True
+    storm_events = _tick_storm_clock(state, round_number)
+    events.extend(storm_events)
+    storm_advanced = any(event.event_type == EventType.STORM_ADVANCE for event in storm_events)
 
     # Tick generic clocks
     for clock_name, clock in state.clocks.items():
@@ -110,31 +109,35 @@ def tick_clocks(
     )
 
 
-def _tick_storm_clock(state: GameState, round_number: int) -> Optional[ClockTickEvent | StormAdvanceEvent]:
-    """Tick the storm timeline clock."""
+def _tick_storm_clock(
+    state: GameState,
+    round_number: int,
+) -> list[ClockTickEvent | StormAdvanceEvent]:
+    """Return event-sourced progress for the storm timeline clock.
+
+    Every round emits a tick. The threshold round emits the final tick followed
+    by the stage advance, which resets the per-stage counter during event folding.
+    """
     storm = state.storm
     
     if storm.current_stage >= storm.max_stage:
-        return None  # Already at max stage
+        return []  # Already at max stage
 
-    # Increment rounds at current stage
     new_rounds_at_stage = storm.rounds_at_stage + 1
-    
-    # Check if it's time to advance
-    if new_rounds_at_stage >= storm.rounds_until_next_stage:
-        # Time to advance to next stage
-        storm_result = advance_storm(state, round_number)
-        return storm_result.event
-    else:
-        # Just tick the clock - create a ClockTickEvent to increment rounds_at_stage
-        return ClockTickEvent(
-            session_id=state.session_id,
-            trace_id=new_trace_id(),
-            round_number=round_number,
-            clock_name="storm",
-            old_value=storm.rounds_at_stage,
-            new_value=new_rounds_at_stage,
-        )
+    tick_event = ClockTickEvent(
+        session_id=state.session_id,
+        trace_id=new_trace_id(),
+        round_number=round_number,
+        clock_name="storm",
+        old_value=storm.rounds_at_stage,
+        new_value=new_rounds_at_stage,
+    )
+
+    if new_rounds_at_stage < storm.rounds_until_next_stage:
+        return [tick_event]
+
+    storm_event = advance_storm(state, round_number).event
+    return [tick_event, storm_event] if storm_event else [tick_event]
 
 
 def advance_storm(

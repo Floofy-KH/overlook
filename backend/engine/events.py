@@ -157,6 +157,21 @@ def _apply_rift_change(state: GameState, event: GameEvent) -> GameState:
     )
 
 
+def _apply_trust_change(state: GameState, event: GameEvent) -> GameState:
+    """Apply a trust change without overwriting the corresponding rift value."""
+    if not hasattr(event, "character_id") or not hasattr(event, "target_id"):
+        return state
+    char = state.characters.get(event.character_id)
+    if not char:
+        return state
+    trust_value = max(0, min(100, getattr(event, "current_trust", 50)))
+    new_trust = {**char.trust, event.target_id: trust_value}
+    new_char = char.model_copy(update={"trust": new_trust})
+    return state.model_copy(
+        update={"characters": {**state.characters, event.character_id: new_char}}
+    )
+
+
 def _apply_knowledge_gained(state: GameState, event: GameEvent) -> GameState:
     """Apply knowledge gained event."""
     if not hasattr(event, "character_id") or not hasattr(event, "lore_fact_id"):
@@ -415,7 +430,7 @@ _EVENT_HANDLERS = {
     EventType.MOVE: _apply_move,
     EventType.SANITY_CHANGE: _apply_sanity_change,
     EventType.RIFT_CHANGE: _apply_rift_change,
-    EventType.TRUST_CHANGE: _apply_rift_change,
+    EventType.TRUST_CHANGE: _apply_trust_change,
     EventType.KNOWLEDGE_GAINED: _apply_knowledge_gained,
     EventType.FALSE_BELIEF_FORMED: _apply_false_belief_formed,
     EventType.HOTEL_ACTION: _apply_hotel_action,

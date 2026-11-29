@@ -151,6 +151,8 @@ def apply_action(
 
     # After action, check for revelations
     revelation_results = evaluate_revelations(actor, state, validated_action.action_type.value, {})
+    current_sanity = actor.sanity
+    current_rift = dict(actor.rift)
     for fact_id in revelation_results.newly_revealable:
         fact = state.revelation_dag.nodes.get(fact_id) if state.revelation_dag else None
         if fact:
@@ -182,21 +184,82 @@ def apply_action(
             # Apply sanity cost if any
             if fact.sanity_cost > 0:
                 sanity_result = apply_sanity_cost(
-                    actor, -fact.sanity_cost, f"revelation_{fact.title}", state, round_number, fact_id
+                    actor.model_copy(update={"sanity": current_sanity}),
+                    -fact.sanity_cost,
+                    f"revelation_{fact.title}",
+                    state,
+                    round_number,
+                    fact_id,
                 )
+                current_sanity = sanity_result.new_sanity
                 events.extend(sanity_result.events)
 
-            # Apply rift cost if any
+            # Apply the fact's rift cost to a deterministic relationship.
             if fact.rift_cost > 0:
-                # Rift cost applies to highest rift relationship
-                if actor.rift:
-                    max_rift_target = max(actor.rift.items(), key=lambda x: x[1])[0]
+                other_character_ids = sorted(
+                    (character_id for character_id in state.characters if character_id != actor.character_id),
+                    key=str,
+                )
+                max_rift_target = (
+                    min(current_rift.items(), key=lambda item: (-item[1], str(item[0])))[0]
+                    if current_rift
+                    else other_character_ids[0] if other_character_ids else None
+                )
+                if max_rift_target is not None:
                     rift_result = apply_rift_change(
-                        actor, max_rift_target, fact.rift_cost, f"revelation_{fact.title}", state, round_number
+                        actor.model_copy(update={"rift": current_rift}),
+                        max_rift_target,
+                        fact.rift_cost,
+                        f"revelation_{fact.title}",
+                        state,
+                        round_number,
                     )
+                    current_rift[max_rift_target] = rift_result.new_rift
                     events.extend(rift_result.events)
 
     # Check for tier crossings
+    # Tier-crossing costs are separate from each fact's own revelation cost.
+    if state.revelation_dag and revelation_results.newly_revealable:
+        max_tier_before_revelation = max(
+            (int(tier) for tier, crossed in actor.knowledge.revealed_tiers.items() if crossed),
+            default=-1,
+        )
+        for from_tier, to_tier in dict.fromkeys(revelation_results.tier_crossings):
+            tier_cost = state.revelation_dag.get_tier_crossing_cost(from_tier, to_tier)
+            if not tier_cost:
+                continue
+            if tier_cost.base_sanity_cost > 0 and from_tier.value >= max_tier_before_revelation:
+                sanity_result = apply_sanity_cost(
+                    actor.model_copy(update={"sanity": current_sanity}),
+                    -tier_cost.base_sanity_cost,
+                    f"tier_crossing_{from_tier.value}_to_{to_tier.value}",
+                    state,
+                    round_number,
+                )
+                current_sanity = sanity_result.new_sanity
+                events.extend(sanity_result.events)
+            if tier_cost.base_rift_cost > 0 and from_tier.value >= max_tier_before_revelation:
+                other_character_ids = sorted(
+                    (character_id for character_id in state.characters if character_id != actor.character_id),
+                    key=str,
+                )
+                target_id = (
+                    min(current_rift.items(), key=lambda item: (-item[1], str(item[0])))[0]
+                    if current_rift
+                    else other_character_ids[0] if other_character_ids else None
+                )
+                if target_id is not None:
+                    rift_result = apply_rift_change(
+                        actor.model_copy(update={"rift": current_rift}),
+                        target_id,
+                        tier_cost.base_rift_cost,
+                        f"tier_crossing_{from_tier.value}_to_{to_tier.value}",
+                        state,
+                        round_number,
+                    )
+                    current_rift[target_id] = rift_result.new_rift
+                    events.extend(rift_result.events)
+
     for from_tier, to_tier in revelation_results.tier_crossings:
         tc_event = TierCrossingEvent(
             session_id=state.session_id,
