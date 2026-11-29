@@ -7,8 +7,8 @@ State = fold(events). Replay must be deterministic.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from enum import Enum
-from typing import Literal, Union
+from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -30,7 +30,7 @@ from .lore import LoreTier
 from .npc import BeliefMode
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     """Types of events that can occur in the game."""
 
     # Player actions
@@ -512,45 +512,45 @@ class RoundEndEvent(BaseEvent):
 # Union type for all events
 # =============================================================================
 
-GameEvent = Union[
-    ActionEvent,
-    MoveEvent,
-    ExamineEvent,
-    TalkEvent,
-    ShoutEvent,
-    PhoneEvent,
-    IntercomEvent,
-    UseEvent,
-    ShareEvent,
-    ReadJournalEvent,
-    RevelationEvent,
-    TierCrossingEvent,
-    SanityEvent,
-    RiftEvent,
-    TrustChangeEvent,
-    HotelActionEvent,
-    WhisperEvent,
-    ShowThingEvent,
-    LockDoorEvent,
-    CorruptEchoEvent,
-    ClockTickEvent,
-    StormAdvanceEvent,
-    NightAdvanceEvent,
-    HotelActivityChangeEvent,
-    CommunicationEvent,
-    JournalWriteEvent,
-    JournalReadEvent,
-    JournalDiscoveredEvent,
-    KnowledgeGainedEvent,
-    FalseBeliefFormedEvent,
-    KnowledgeSharedEvent,
-    SessionStartEvent,
-    SessionEndEvent,
-    PlayerJoinedEvent,
-    PlayerLeftEvent,
-    RoundStartEvent,
-    RoundEndEvent,
-]
+GameEvent = (
+    ActionEvent
+    | MoveEvent
+    | ExamineEvent
+    | TalkEvent
+    | ShoutEvent
+    | PhoneEvent
+    | IntercomEvent
+    | UseEvent
+    | ShareEvent
+    | ReadJournalEvent
+    | RevelationEvent
+    | TierCrossingEvent
+    | SanityEvent
+    | RiftEvent
+    | TrustChangeEvent
+    | HotelActionEvent
+    | WhisperEvent
+    | ShowThingEvent
+    | LockDoorEvent
+    | CorruptEchoEvent
+    | ClockTickEvent
+    | StormAdvanceEvent
+    | NightAdvanceEvent
+    | HotelActivityChangeEvent
+    | CommunicationEvent
+    | JournalWriteEvent
+    | JournalReadEvent
+    | JournalDiscoveredEvent
+    | KnowledgeGainedEvent
+    | FalseBeliefFormedEvent
+    | KnowledgeSharedEvent
+    | SessionStartEvent
+    | SessionEndEvent
+    | PlayerJoinedEvent
+    | PlayerLeftEvent
+    | RoundStartEvent
+    | RoundEndEvent
+)
 
 
 def create_event(event_type: EventType, **kwargs) -> GameEvent:

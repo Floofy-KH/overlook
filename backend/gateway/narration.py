@@ -158,7 +158,6 @@ def _filter_witnessed_events(events: list[GameEvent], character_id: CharacterId)
 def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     """Generate a structured summary of an event for a character."""
     event_type = event.event_type.value
-    actor_id = getattr(event, "actor_id", None)
 
     # Keep private payloads out of summaries shown to uninvolved characters.
     if event_type == "talk" and character_id not in {
@@ -276,7 +275,9 @@ def _generate_prose_summary(
 ) -> str:
     """Generate a prose summary of events for a character (stub)."""
     if not events:
-        return f"{character.name} spends a quiet moment in the {state.get_room(character.location.room_id).name if state.get_room(character.location.room_id) else 'unknown room'}."
+        room = state.get_room(character.location.room_id)
+        room_name = room.name if room else "unknown room"
+        return f"{character.name} spends a quiet moment in the {room_name}."
 
     # For M1, just concatenate event summaries
     summaries = []

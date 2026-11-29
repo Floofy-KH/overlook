@@ -78,7 +78,6 @@ def spend_activity_points(
         )
 
     new_points = hotel.activity_points - amount
-    new_total_spent = hotel.total_activity_spent + amount
 
     # Update zone activity if specified
     new_zone_activity = dict(hotel.activity_level_by_zone)

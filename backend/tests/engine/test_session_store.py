@@ -167,7 +167,7 @@ class TestSessionStore:
         s1 = session_store.create_session(scenario_id="s1", name="Active 1")
         session_store.update_session(s1.session_id, status="active")
 
-        s2 = session_store.create_session(scenario_id="s2", name="Waiting 1")
+        session_store.create_session(scenario_id="s2", name="Waiting 1")
         # Default status is "waiting"
 
         s3 = session_store.create_session(scenario_id="s3", name="Completed 1")

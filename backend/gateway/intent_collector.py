@@ -44,7 +44,7 @@ class IntentCollector:
         intents = {}
 
         # Get all player characters (PCs only, not NPCs)
-        for char_id, character in state.characters.items():
+        for char_id in state.characters:
             # Skip NPCs - they're handled by hotel actor
             if char_id in state.npcs:
                 continue

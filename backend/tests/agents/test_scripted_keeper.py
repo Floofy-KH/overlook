@@ -36,7 +36,6 @@ from backend.engine.models import (
     RoomCondition,
     WorldTruth,
     new_character_id,
-    new_knowledge_slice_id,
     new_npc_id,
     new_player_id,
     new_prop_id,
@@ -45,7 +44,6 @@ from backend.engine.models import (
     new_zone_id,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
-from backend.engine.models.npc import NPC, BeliefMode, KnowledgeSlice, NPCRole
 from backend.engine.models.state import (
     CharacterSheet,
     FalseBelief,
@@ -228,34 +226,12 @@ def create_test_state() -> GameState:
     # NPC in room1
     npc_char_id = new_character_id()
     npc_id = new_npc_id()
-    slice_id = new_knowledge_slice_id()
-
     npc_sheet = CharacterSheet(
         character_id=npc_char_id,
         name="The Caretaker",
         archetype="staff",
         location=Location(zone_id=zone1_id, room_id=room1_id),
         sanity=100,
-    )
-
-    knowledge_slice = KnowledgeSlice(
-        slice_id=slice_id,
-        name="Staff Knowledge",
-        description="What the staff knows",
-        lore_fact_ids={lore1_id},
-        belief_mode="correct",
-    )
-
-    npc = NPC(
-        npc_id=npc_id,
-        character_id=npc_char_id,
-        name="The Caretaker",
-        role=NPCRole.STAFF,
-        description="Old caretaker who's been here forever",
-        knowledge_slice_id=slice_id,
-        belief_mode=BeliefMode.FOLKLORIC,
-        motivation="Protect the hotel's secrets",
-        fear="The entity in the basement",
     )
 
     # Lore facts

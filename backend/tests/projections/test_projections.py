@@ -26,7 +26,6 @@ from backend.engine.models import (
     TrustLevel,
     WorldTruth,
     new_character_id,
-    new_knowledge_slice_id,
     new_npc_id,
     new_player_id,
     new_prop_id,
@@ -36,7 +35,6 @@ from backend.engine.models import (
     new_zone_id,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
-from backend.engine.models.npc import NPC, BeliefMode, KnowledgeSlice, NPCRole
 from backend.engine.models.state import (
     CharacterSheet,
     FalseBelief,
@@ -242,34 +240,12 @@ def create_test_state() -> GameState:
     # NPC in room1
     npc_char_id = new_character_id()
     npc_id = new_npc_id()
-    slice_id = new_knowledge_slice_id()
-
     npc_sheet = CharacterSheet(
         character_id=npc_char_id,
         name="The Caretaker",
         archetype="staff",
         location=Location(zone_id=zone1_id, room_id=room1_id),
         sanity=100,
-    )
-
-    knowledge_slice = KnowledgeSlice(
-        slice_id=slice_id,
-        name="Staff Knowledge",
-        description="What the staff knows",
-        lore_fact_ids={lore1_id},
-        belief_mode="correct",
-    )
-
-    npc = NPC(
-        npc_id=npc_id,
-        character_id=npc_char_id,
-        name="The Caretaker",
-        role=NPCRole.STAFF,
-        description="Old caretaker who's been here forever",
-        knowledge_slice_id=slice_id,
-        belief_mode=BeliefMode.FOLKLORIC,
-        motivation="Protect the hotel's secrets",
-        fear="The entity in the basement",
     )
 
     # Lore facts
@@ -397,10 +373,8 @@ class TestProjectionBuilders:
 
         visible_props = build_visible_props(state, char1)
 
-        # Should only see prop1 (in room1) and prop4 (carried)
-        prop_ids = {p.prop_id for p in visible_props}
-        # prop1 is in room1, prop4 is carried by char1
-        assert len(visible_props) >= 1
+        # Should only see the lobby prop and the carried flashlight.
+        assert {prop.name for prop in visible_props} == {"Guest Ledger", "Crank Flashlight"}
         for prop in visible_props:
             assert prop.room_id == char1.location.room_id or prop.carrier_id == char1.character_id
 
@@ -735,9 +709,8 @@ class TestBuildProjection:
 
         projection = build_projection(state, char1.character_id)
 
-        for comm in projection.communication_log:
-            # All should be from round 1
-            pass  # Events don't have round in comm log dict, but builder filters by round
+        assert len(projection.communication_log) == 2
+        assert {entry["channel"] for entry in projection.communication_log} == {"phone", "talk"}
 
     def test_projection_pending_revelations_dag_gated(self):
         state = create_test_state()
@@ -779,6 +752,7 @@ class TestProjectionNoLeaks:
         # char2 knows lore2 (TIER_1), char1 only knows lore1 + hearsay about lore2
         proj1 = build_projection(state, char1.character_id)
 
+        assert char2.character_id != char1.character_id
         # char1 should NOT have lore2 as a known fact (only hearsay)
         known_fact_ids = {
             f["fact_id"] for f in proj1.known_facts if not f.get("is_false_belief", False)

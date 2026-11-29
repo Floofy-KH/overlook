@@ -196,14 +196,16 @@ def validate_projection_no_leaks(
     for prop in projection.visible_props:
         if prop.room_id != current_room_id and prop.carrier_id != character_id:
             leaks.append(
-                f"Prop {prop.name} ({prop.prop_id}) visible but not in same room (room: {prop.room_id}, carrier: {prop.carrier_id})"
+                f"Prop {prop.name} ({prop.prop_id}) visible but not in same room "
+                f"(room: {prop.room_id}, carrier: {prop.carrier_id})"
             )
 
     # Check visible characters are only in same room
     for other_char in projection.visible_characters:
         if other_char.location.room_id != current_room_id:
             leaks.append(
-                f"Character {other_char.name} ({other_char.character_id}) visible but not in same room"
+                f"Character {other_char.name} ({other_char.character_id}) "
+                "visible but not in same room"
             )
 
     # Check visible NPCs are only in same room

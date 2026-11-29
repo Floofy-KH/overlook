@@ -6,7 +6,7 @@ Each tier crossing has declared costs.
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field, field_serializer
@@ -60,7 +60,7 @@ class LoreFact(BaseModel):
 # =============================================================================
 
 
-class ConditionOperator(str, Enum):
+class ConditionOperator(StrEnum):
     """Operators for condition evaluation."""
 
     EQUALS = "equals"
@@ -83,7 +83,8 @@ class RevelationCondition(BaseModel):
     condition_id: str
     description: str
     operator: ConditionOperator
-    fact_path: str  # Path in game state to evaluate (e.g., "storm.current_stage", "character.knowledge.known_lore_facts")
+    # Path in state, e.g. "storm.current_stage" or "character.knowledge.known_lore_facts".
+    fact_path: str
     value: Any  # Value to compare against
     subconditions: list[RevelationCondition] = Field(default_factory=list)  # For ALL_OF/ANY_OF
 
@@ -248,7 +249,7 @@ class RevelationDAG(BaseModel):
     def get_revealable_facts(self, known_facts: set[LoreFactId]) -> list[LoreFactId]:
         """Get facts that can be revealed given currently known facts."""
         revealable = []
-        for fact_id, fact in self.nodes.items():
+        for fact_id in self.nodes:
             if fact_id in known_facts:
                 continue
             prereqs = self.get_prerequisites(fact_id)

@@ -6,8 +6,8 @@ engine validates to ValidatedActions, then applies to produce Events.
 
 from __future__ import annotations
 
-from enum import Enum
-from typing import Any, Literal, Union
+from enum import StrEnum
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -74,7 +74,7 @@ class KnowledgeLeakError(EngineError):
 # =============================================================================
 
 
-class ActionType(str, Enum):
+class ActionType(StrEnum):
     """Types of actions characters can take."""
 
     # Movement
@@ -263,26 +263,23 @@ class CorruptEchoActionDraft(ActionDraft):
 # Union Types
 # =============================================================================
 
-PlayerActionDraft = Union[
-    MoveActionDraft,
-    ExamineActionDraft,
-    ReadJournalActionDraft,
-    TalkActionDraft,
-    ShoutActionDraft,
-    PhoneActionDraft,
-    IntercomActionDraft,
-    ShareActionDraft,
-    UseActionDraft,
-]
+PlayerActionDraft = (
+    MoveActionDraft
+    | ExamineActionDraft
+    | ReadJournalActionDraft
+    | TalkActionDraft
+    | ShoutActionDraft
+    | PhoneActionDraft
+    | IntercomActionDraft
+    | ShareActionDraft
+    | UseActionDraft
+)
 
-HotelActionDraft = Union[
-    WhisperActionDraft,
-    ShowThingActionDraft,
-    LockDoorActionDraft,
-    CorruptEchoActionDraft,
-]
+HotelActionDraft = (
+    WhisperActionDraft | ShowThingActionDraft | LockDoorActionDraft | CorruptEchoActionDraft
+)
 
-AnyActionDraft = Union[PlayerActionDraft, HotelActionDraft]
+AnyActionDraft = PlayerActionDraft | HotelActionDraft
 
 
 # =============================================================================
@@ -395,26 +392,26 @@ class ValidatedCorruptEchoAction(ValidatedAction):
     activity_points_spent: int = 3
 
 
-ValidatedPlayerAction = Union[
-    ValidatedMoveAction,
-    ValidatedExamineAction,
-    ValidatedReadJournalAction,
-    ValidatedTalkAction,
-    ValidatedShoutAction,
-    ValidatedPhoneAction,
-    ValidatedIntercomAction,
-    ValidatedShareAction,
-    ValidatedUseAction,
-]
+ValidatedPlayerAction = (
+    ValidatedMoveAction
+    | ValidatedExamineAction
+    | ValidatedReadJournalAction
+    | ValidatedTalkAction
+    | ValidatedShoutAction
+    | ValidatedPhoneAction
+    | ValidatedIntercomAction
+    | ValidatedShareAction
+    | ValidatedUseAction
+)
 
-ValidatedHotelAction = Union[
-    ValidatedWhisperAction,
-    ValidatedShowThingAction,
-    ValidatedLockDoorAction,
-    ValidatedCorruptEchoAction,
-]
+ValidatedHotelAction = (
+    ValidatedWhisperAction
+    | ValidatedShowThingAction
+    | ValidatedLockDoorAction
+    | ValidatedCorruptEchoAction
+)
 
-AnyValidatedAction = Union[ValidatedPlayerAction, ValidatedHotelAction]
+AnyValidatedAction = ValidatedPlayerAction | ValidatedHotelAction
 
 
 # =============================================================================

@@ -385,7 +385,7 @@ def _validate_shout(
             heard_by.append(char.character_id)
 
     # Check adjacent rooms
-    for direction, adj_room_id in current_room.connected_room_ids.items():
+    for adj_room_id in current_room.connected_room_ids.values():
         adj_room = state.get_room(adj_room_id)
         if adj_room:
             for char in state.get_characters_in_room(adj_room_id):

@@ -6,7 +6,7 @@ Pure domain models - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -15,7 +15,6 @@ from .ids import (
     CharacterId,
     JournalId,
     LoreFactId,
-    LoreTier,
     NPCId,
     PlayerId,
     PropId,
@@ -30,7 +29,7 @@ from .lore import LoreFact, RevelationDAG
 # =============================================================================
 
 
-class RoomCondition(str, Enum):
+class RoomCondition(StrEnum):
     """Condition of a room."""
 
     PRISTINE = "pristine"
@@ -40,7 +39,7 @@ class RoomCondition(str, Enum):
     HAZARDOUS = "hazardous"  # Physical danger
 
 
-class PropType(str, Enum):
+class PropType(StrEnum):
     """Types of props in the game."""
 
     # Information props
@@ -86,7 +85,7 @@ class PropType(str, Enum):
     CUSTOM = "custom"
 
 
-class Hazard(str, Enum):
+class Hazard(StrEnum):
     """Environmental hazards."""
 
     NONE = "none"
@@ -99,7 +98,7 @@ class Hazard(str, Enum):
     FLOODING = "flooding"
 
 
-class SanityLevel(str, Enum):
+class SanityLevel(StrEnum):
     """Sanity level descriptors."""
 
     STABLE = "stable"  # 80-100
@@ -109,16 +108,7 @@ class SanityLevel(str, Enum):
     SHATTERED = "shattered"  # 0-19
 
 
-class LoreTier(int, Enum):
-    """Lore revelation tiers (0-3)."""
-
-    TIER_0 = 0  # Surface oddities
-    TIER_1 = 1  # Pattern recognition
-    TIER_2 = 2  # Hidden truth
-    TIER_3 = 3  # Core reality
-
-
-class RiftLevel(str, Enum):
+class RiftLevel(StrEnum):
     """Rift/trust level descriptors."""
 
     CLOSE = "close"  # 80-100 trust
@@ -128,7 +118,7 @@ class RiftLevel(str, Enum):
     HOSTILE = "hostile"  # 0-19
 
 
-class TrustLevel(str, Enum):
+class TrustLevel(StrEnum):
     """Trust level (inverse of rift)."""
 
     IMPLICIT = "implicit"  # 90-100

@@ -22,6 +22,7 @@ from backend.engine.models.ids import (
 )
 from backend.engine.models.lore import (
     LoreFact,
+    LoreTier,
     RevelationDAG,
     TierCrossingCost,
 )
@@ -32,7 +33,6 @@ from backend.engine.models.state import (
     InventoryItem,
     KnowledgeSet,
     Location,
-    LoreTier,
     Prop,
     Room,
     StormTimeline,
@@ -53,7 +53,7 @@ from .models import (
 
 def load_scenario(path: str | Path) -> Scenario:
     """Load scenario from YAML file into Pydantic model."""
-    with open(path, encoding="utf-8") as f:
+    with Path(path).open(encoding="utf-8") as f:
         data = yaml.safe_load(f)
     return Scenario(**data)
 
@@ -343,7 +343,8 @@ def validate_scenario_integrity(scenario: Scenario) -> list[str]:
                 errors.append(f"Zone {zone.zone_id} references unknown room {room_id}")
             elif rooms_by_id[room_id].zone_id != zone.zone_id:
                 errors.append(
-                    f"Zone {zone.zone_id} lists room {room_id} assigned to zone {rooms_by_id[room_id].zone_id}"
+                    f"Zone {zone.zone_id} lists room {room_id} assigned to zone "
+                    f"{rooms_by_id[room_id].zone_id}"
                 )
 
     # Check room IDs referenced by props exist

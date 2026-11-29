@@ -432,9 +432,7 @@ _EVENT_HANDLERS = {
 }
 
 
-def fold_events(
-    events: tuple[GameEvent, ...], initial_state: GameState | None = None
-) -> GameState:
+def fold_events(events: tuple[GameEvent, ...], initial_state: GameState | None = None) -> GameState:
     """
     Deterministically reconstruct GameState from event log.
 

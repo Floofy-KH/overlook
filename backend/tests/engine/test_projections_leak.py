@@ -31,7 +31,6 @@ from backend.engine.models import (
     new_zone_id,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
-from backend.engine.models.npc import NPC, BeliefMode, KnowledgeSlice, NPCRole
 from backend.engine.models.state import (
     CharacterSheet,
     FalseBelief,
@@ -602,8 +601,6 @@ class TestRevelationDAGGating:
 
         proj = build_projection(state, char1.character_id)
         pending_ids = {p["fact_id"] for p in proj.pending_revelations}
-        pending_tiers = {p["tier"] for p in proj.pending_revelations}
-
         # Should have lore2 (TIER_0 but prereq met) and lore3 (TIER_1) as pending
         # lore2 has prereq lore1 which char1 knows
         # lore3 has prereq lore2 which char1 does NOT know yet
@@ -884,18 +881,16 @@ class TestProjectionLeakValidation:
         assert any("unknown target" in leak for leak in leaks)
 
 
-class TestNPCKnowledgeIsolation:
-    """Test that NPC knowledge slices don't leak to players inappropriately."""
+class TestNPCProjectionVisibility:
+    """Test NPC projection visibility boundaries."""
 
-    def test_npc_projection_only_shows_own_knowledge_slice(self):
-        """NPC projection only includes their knowledge slice, not all facts."""
+    def test_npc_projection_only_shows_same_room_props(self):
+        """NPC projection includes props only from its current room."""
         state = create_split_party_state()
 
         # Add an NPC with limited knowledge slice
         npc_char_id = new_character_id()
         npc_id = new_npc_id()
-        slice_id = new_npc_id()  # Using NPCId for KnowledgeSliceId
-
         npc_sheet = CharacterSheet(
             character_id=npc_char_id,
             name="The Caretaker",
@@ -904,26 +899,6 @@ class TestNPCKnowledgeIsolation:
                 zone_id=list(state.zones.keys())[0], room_id=list(state.rooms.keys())[0]
             ),
             sanity=100,
-        )
-
-        knowledge_slice = KnowledgeSlice(
-            slice_id=slice_id,
-            name="Staff Knowledge",
-            description="What the staff knows",
-            lore_fact_ids={list(state.lore_facts.keys())[0]},  # Only TIER_0 fact
-            belief_mode="correct",
-        )
-
-        npc = NPC(
-            npc_id=npc_id,
-            character_id=npc_char_id,
-            name="The Caretaker",
-            role=NPCRole.STAFF,
-            description="Old caretaker",
-            knowledge_slice_id=slice_id,
-            belief_mode=BeliefMode.FOLKLORIC,
-            motivation="Protect the hotel's secrets",
-            fear="The entity in the basement",
         )
 
         state = state.model_copy(

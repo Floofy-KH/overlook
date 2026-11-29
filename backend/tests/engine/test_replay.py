@@ -939,7 +939,7 @@ class TestReplayWithStateMutations:
         ]
 
         # Add multiple knowledge gains
-        for i, fact_id in enumerate(["lore_1", "lore_2", "lore_3"]):
+        for fact_id in ["lore_1", "lore_2", "lore_3"]:
             events.append(
                 KnowledgeGainedEvent(
                     session_id=fresh_state.session_id,
@@ -1281,10 +1281,10 @@ class TestByteIdenticalReplay:
 
         # Deserialize and reserialize
         result2 = GameState.model_validate_json(json1)
-        json2 = result2.model_dump_json()
 
-        # Timestamps (created_at, updated_at, event timestamps) will differ
-        # Compare key state fields directly instead of full JSON
+        # Timestamps (created_at, updated_at, event timestamps) are preserved by JSON roundtrip.
+        assert result1.model_dump(mode="json") == result2.model_dump(mode="json")
+        # Compare key state fields directly as explicit coverage for core replay state.
         assert result1.session_id == result2.session_id
         assert result1.scenario_id == result2.scenario_id
         assert result1.round_number == result2.round_number

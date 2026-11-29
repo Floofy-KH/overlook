@@ -188,8 +188,14 @@ def get_storm_stage_description(stage: int) -> str:
         0: "The night is clear and cold. Stars glitter over the lake.",
         1: "Wind moans through the eaves. Barometric pressure drops. Something approaches.",
         2: "The storm breaks. Rain hammers the roof. Phone lines go dead. Visibility is near zero.",
-        3: "The storm rages. The access road is buried. Power flickers and dies. The generator groans.",
-        4: "Total isolation. The hotel runs on emergency power only. Nothing comes in. Nothing goes out.",
+        3: (
+            "The storm rages. The access road is buried. Power flickers and dies. "
+            "The generator groans."
+        ),
+        4: (
+            "Total isolation. The hotel runs on emergency power only. "
+            "Nothing comes in. Nothing goes out."
+        ),
     }
     return descriptions.get(stage, "The storm rages.")
 

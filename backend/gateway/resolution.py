@@ -68,7 +68,7 @@ def resolve_intents(
         key=lambda item: ACTION_PRIORITY.get(item[1].action_type, 99),
     )
 
-    for char_id, draft in ordered_intents:
+    for _, draft in ordered_intents:
         result = validate_action(draft, working_state)
         if isinstance(result, list):
             for error in result:

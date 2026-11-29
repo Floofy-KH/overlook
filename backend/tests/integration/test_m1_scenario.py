@@ -115,9 +115,7 @@ class TestM1FullPlaythrough:
         assert len(state.props) >= 15
 
         # Verify lore facts and DAG
-        assert (
-            len(state.lore_facts) == 5
-        )  # fact_repeating_names, fact_hotel_line, fact_previous_caretaker_madness, fact_succession_ritual, fact_lake_connection
+        assert len(state.lore_facts) == 5  # Five scenario facts across the revelation DAG.
         assert state.revelation_dag is not None
 
         # Verify hotel economy
@@ -207,7 +205,7 @@ class TestM1FullPlaythrough:
         round_loop = RoundLoop(session_store=session_store)
 
         # Run several rounds
-        for round_num in range(1, 6):
+        for _ in range(1, 6):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -254,21 +252,19 @@ class TestM1FullPlaythrough:
             char1 = current_state.characters[char_ids[0]]
             char2 = current_state.characters[char_ids[1]]
 
-            # Get visible prop room IDs
-            visible_rooms_1 = {p.room_id for p in proj1.visible_props if p.room_id}
-            visible_rooms_2 = {p.room_id for p in proj2.visible_props if p.room_id}
-
-            # Each should only see props in their current room (plus carried)
+            # Each character should only see props in their current room or carried items.
             # Since they start in different rooms and may move
             for prop in proj1.visible_props:
                 if prop.room_id:
                     assert prop.room_id == char1.location.room_id, (
-                        f"Char {char_ids[0]} sees prop in room {prop.room_id} but is in {char1.location.room_id}"
+                        f"Char {char_ids[0]} sees prop in {prop.room_id} but is in "
+                        f"{char1.location.room_id}"
                     )
             for prop in proj2.visible_props:
                 if prop.room_id:
                     assert prop.room_id == char2.location.room_id, (
-                        f"Char {char_ids[1]} sees prop in room {prop.room_id} but is in {char2.location.room_id}"
+                        f"Char {char_ids[1]} sees prop in {prop.room_id} but is in "
+                        f"{char2.location.room_id}"
                     )
 
     def test_split_party_exploration(self, session_store, initial_state):
@@ -296,7 +292,7 @@ class TestM1FullPlaythrough:
         assert morgan_id is not None
 
         # Run 15 rounds to allow exploration
-        for round_num in range(1, 16):
+        for _ in range(1, 16):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -327,7 +323,7 @@ class TestM1FullPlaythrough:
         round_loop = RoundLoop(session_store=session_store)
 
         # Run enough rounds for investigation
-        for round_num in range(1, 21):
+        for _ in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -361,7 +357,7 @@ class TestM1FullPlaythrough:
         # Track hotel activity points over rounds
         activity_points_history = []
 
-        for round_num in range(1, 11):
+        for _ in range(1, 11):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -387,7 +383,7 @@ class TestM1FullPlaythrough:
         # Run enough rounds to see storm progression
         # M1: rounds_per_stage = 3, stages 0-4
         # 20 rounds should reach at least stage 2 or 3
-        for round_num in range(1, 21):
+        for _ in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -412,11 +408,6 @@ class TestM1FullPlaythrough:
         # Track communication events
         comm_events = []
 
-        # Get character IDs
-        char_ids = list(state.characters.keys())
-        alex_id = char_ids[0]
-        morgan_id = char_ids[1]
-
         for round_num in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
@@ -440,9 +431,11 @@ class TestM1FullPlaythrough:
 
         # At storm stage 2+, communication should degrade (phone lines cut)
         # Verify phone communication fails at stage 2+
-        phone_at_stage2 = [c for c in comm_events if c["stage"] >= 2 and c["channel"] == "phone"]
-        # Note: Scripted keeper may not attempt phone at stage 2+
-        # But if it does, it should be degraded
+        phone_at_stage2 = [
+            event for event in comm_events if event["stage"] >= 2 and event["channel"] == "phone"
+        ]
+        # Scripted keeper may not attempt a phone call, but any attempt must be degraded.
+        assert all(event["degraded"] for event in phone_at_stage2)
 
     def test_sanity_rift_mechanics_trigger(self, session_store, initial_state):
         """Verify sanity and rift mechanics trigger during playthrough."""
@@ -455,7 +448,7 @@ class TestM1FullPlaythrough:
         sanity_history = {char_id: [] for char_id in state.characters}
         rift_history = {char_id: [] for char_id in state.characters}
 
-        for round_num in range(1, 21):
+        for _ in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -487,7 +480,7 @@ class TestM1FullPlaythrough:
 
         char_ids = list(state.characters.keys())
 
-        for round_num in range(1, 21):
+        for _ in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -501,8 +494,8 @@ class TestM1FullPlaythrough:
             leaks1 = validate_projection_no_leaks(proj1, current_state, char_ids[0])
             leaks2 = validate_projection_no_leaks(proj2, current_state, char_ids[1])
 
-            assert len(leaks1) == 0, f"Round {round_num} leaks for {char_ids[0]}: {leaks1}"
-            assert len(leaks2) == 0, f"Round {round_num} leaks for {char_ids[1]}: {leaks2}"
+            assert len(leaks1) == 0, f"Leaks for {char_ids[0]}: {leaks1}"
+            assert len(leaks2) == 0, f"Leaks for {char_ids[1]}: {leaks2}"
 
             # Verify hidden world truth never exposed
             all_content = (
@@ -530,7 +523,7 @@ class TestM1FullPlaythrough:
         round_loop = RoundLoop(session_store=session_store)
 
         # Run 10 rounds
-        for round_num in range(1, 11):
+        for _ in range(1, 11):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -560,10 +553,12 @@ class TestM1FullPlaythrough:
                     f"Sanity mismatch for {char_id}: {c1.sanity} vs {c2.sanity}"
                 )
                 assert c1.location.room_id == c2.location.room_id, (
-                    f"Location mismatch for {char_id}: {c1.location.room_id} vs {c2.location.room_id}"
+                    f"Location mismatch for {char_id}: {c1.location.room_id} "
+                    f"vs {c2.location.room_id}"
                 )
                 assert c1.knowledge.known_lore_facts == c2.knowledge.known_lore_facts, (
-                    f"Lore mismatch for {char_id}: {c1.knowledge.known_lore_facts} vs {c2.knowledge.known_lore_facts}"
+                    f"Lore mismatch for {char_id}: "
+                    f"{c1.knowledge.known_lore_facts} vs {c2.knowledge.known_lore_facts}"
                 )
 
     def test_session_load_from_snapshot_and_continue(self, session_store, initial_state):
@@ -576,7 +571,7 @@ class TestM1FullPlaythrough:
         event_store = session_store.get_event_store()
 
         # Run 5 rounds (should trigger snapshot at round 5 with interval=5)
-        for round_num in range(1, 6):
+        for _ in range(1, 6):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -591,7 +586,7 @@ class TestM1FullPlaythrough:
         assert snapshot_round == 5
 
         # Run 5 more rounds
-        for round_num in range(6, 11):
+        for _ in range(6, 11):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -600,7 +595,7 @@ class TestM1FullPlaythrough:
         assert final_state.round_number == 10
 
         # Verify we can continue from this state by running more rounds
-        for round_num in range(11, 16):
+        for _ in range(11, 16):
             result = round_loop.run_round(session_id)
             assert result.success
 
@@ -628,7 +623,7 @@ class TestM1FullPlaythrough:
         prev_storm_stage = 0
         prev_night = 1
 
-        for round_num in range(1, 21):
+        for _ in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
 

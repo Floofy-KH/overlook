@@ -6,7 +6,7 @@ Projections are sanitized views of game state for specific recipients
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -26,7 +26,7 @@ from .state import (
 )
 
 
-class ProjectionType(str, Enum):
+class ProjectionType(StrEnum):
     """Types of projections."""
 
     PLAYER = "player"  # What a player sees
@@ -615,8 +615,12 @@ def _get_sanity_description(sanity: int, level: SanityLevel) -> str:
     descriptions = {
         SanityLevel.STABLE: "Your mind feels clear, though the situation is unsettling.",
         SanityLevel.SHAKEN: "A persistent unease gnaws at you. Shadows seem to move.",
-        SanityLevel.FRAGILE: "Thoughts slip sideways. You catch yourself believing things you know aren't true.",
-        SanityLevel.BREAKING: "Reality and memory blur. The hotel's voice sounds almost reasonable.",
+        SanityLevel.FRAGILE: (
+            "Thoughts slip sideways. You catch yourself believing things you know aren't true."
+        ),
+        SanityLevel.BREAKING: (
+            "Reality and memory blur. The hotel's voice sounds almost reasonable."
+        ),
         SanityLevel.SHATTERED: "You are not who you were. The hotel welcomes you home.",
     }
     return descriptions.get(level, "Your mind holds.")
@@ -634,7 +638,7 @@ def _get_suggested_actions(
     if room:
         for prop in state.get_props_in_room(room.room_id):
             actions.append(f"examine {prop.name.lower()}")
-        for direction, target_room_id in room.connected_room_ids.items():
+        for direction in room.connected_room_ids:
             actions.append(f"go {direction}")
 
     chars_in_room = state.get_characters_in_room(character.location.room_id)

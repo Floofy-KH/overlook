@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from ..models import (
     CharacterId,
     CharacterSheet,
-    FalseBelief,
     GameState,
     LoreFactId,
     RiftLevel,
@@ -140,7 +139,6 @@ def apply_rift_change(
     level_changed = new_level != old_level
 
     # Trust is inverse
-    old_trust = 100 - old_rift
     new_trust = 100 - new_rift
 
     # Create events
@@ -194,16 +192,6 @@ def inject_false_belief(
 
     Returns the FalseBeliefFormedEvent for the event log.
     """
-    belief = FalseBelief(
-        belief_id=f"belief_{len(character.knowledge.false_beliefs)}_{round_number}",
-        content=belief_content,
-        source=source,
-        formed_round=round_number,
-        strength=strength,
-        related_lore_fact=related_lore_fact,
-        is_explicit=is_explicit,
-    )
-
     event = FalseBeliefFormedEvent(
         session_id=state.session_id,
         character_id=character.character_id,
@@ -227,7 +215,6 @@ def check_sanity_thresholds(
     Returns list of triggered effects.
     """
     effects = []
-    sanity = character.sanity
     level = character.get_sanity_level()
 
     if level == SanityLevel.SHATTERED:

@@ -160,7 +160,9 @@ class SessionStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO sessions (session_id, scenario_id, name, created_at, updated_at, max_players, status)
+                INSERT INTO sessions (
+                    session_id, scenario_id, name, created_at, updated_at, max_players, status
+                )
                 VALUES (?, ?, ?, ?, ?, ?, 'waiting')
                 """,
                 (str(sid), scenario_id, name, now.isoformat(), now.isoformat(), max_players),
@@ -246,7 +248,8 @@ class SessionStore:
         with self._connect() as conn:
             if status:
                 cursor = conn.execute(
-                    "SELECT * FROM sessions WHERE status = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+                    "SELECT * FROM sessions WHERE status = ? "
+                    "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
                     (status, limit, offset),
                 )
             else:
@@ -274,7 +277,9 @@ class SessionStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO session_players (player_id, session_id, character_id, joined_at, is_keeper)
+                INSERT INTO session_players (
+                    player_id, session_id, character_id, joined_at, is_keeper
+                )
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (
@@ -313,7 +318,8 @@ class SessionStore:
         """Assign a character to a player."""
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE session_players SET character_id = ? WHERE session_id = ? AND player_id = ?",
+                "UPDATE session_players SET character_id = ? "
+                "WHERE session_id = ? AND player_id = ?",
                 (str(character_id), str(session_id), str(player_id)),
             )
             return cursor.rowcount > 0
@@ -322,7 +328,8 @@ class SessionStore:
         """Unassign character from player."""
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE session_players SET character_id = NULL WHERE session_id = ? AND player_id = ?",
+                "UPDATE session_players SET character_id = NULL "
+                "WHERE session_id = ? AND player_id = ?",
                 (str(session_id), str(player_id)),
             )
             return cursor.rowcount > 0
@@ -366,7 +373,8 @@ class SessionStore:
         """Get player -> character mapping for a session."""
         with self._connect() as conn:
             cursor = conn.execute(
-                "SELECT player_id, character_id FROM session_players WHERE session_id = ? AND character_id IS NOT NULL",
+                "SELECT player_id, character_id FROM session_players WHERE session_id = ? "
+                "AND character_id IS NOT NULL",
                 (str(session_id),),
             )
             return {
@@ -380,7 +388,8 @@ class SessionStore:
         """Update player connection status."""
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE session_players SET is_connected = ? WHERE session_id = ? AND player_id = ?",
+                "UPDATE session_players SET is_connected = ? "
+                "WHERE session_id = ? AND player_id = ?",
                 (int(connected), str(session_id), str(player_id)),
             )
             return cursor.rowcount > 0

@@ -104,7 +104,10 @@ class EventStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO event_log (event_id, session_id, trace_id, round_number, event_type, payload_json, created_at)
+                INSERT INTO event_log (
+                    event_id, session_id, trace_id, round_number, event_type,
+                    payload_json, created_at
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -127,7 +130,10 @@ class EventStore:
         with self._connect() as conn:
             conn.executemany(
                 """
-                INSERT INTO event_log (event_id, session_id, trace_id, round_number, event_type, payload_json, created_at)
+                INSERT INTO event_log (
+                    event_id, session_id, trace_id, round_number, event_type,
+                    payload_json, created_at
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 [

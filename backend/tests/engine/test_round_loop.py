@@ -423,7 +423,7 @@ class TestNarration:
 
         narration = narrate_events(events, state, 1)
 
-        for char_id, char_narration in narration.character_narrations.items():
+        for char_narration in narration.character_narrations.values():
             for summary in char_narration.event_summaries:
                 assert isinstance(summary, str)
                 assert len(summary) > 0
@@ -449,6 +449,7 @@ class TestRoundLoop:
 
         loop = RoundLoop(session_store=session_store)
         result = loop.run_round(session_id)
+        assert result.success
 
         # Reload state and check events were persisted
         state = session_store.load_game_state(session_id)
@@ -501,6 +502,7 @@ class TestRoundLoop:
 
         loop = RoundLoop(session_store=session_store)
         result = loop.run_round(session_id)
+        assert result.success
 
         # Check session metadata updated
         session_meta = session_store.get_session(session_id)
@@ -554,15 +556,13 @@ class TestPublish:
 class TestSimultaneousActions:
     """Tests for simultaneous action resolution order."""
 
-    def test_move_then_communicate_then_investigate(self, test_setup):
-        """Verify priority: move (1) -> communicate (2) -> investigate (3)."""
+    def test_move_resolves_before_shout(self, test_setup):
+        """Verify movement actions resolve before communication actions."""
         session_store, session_id, char1_id, char2_id, _, _ = test_setup
         state = session_store.load_game_state(session_id)
 
-        # Create one of each type
+        # Create one movement and one communication action.
         room2_id = list(state.rooms.values())[1].room_id
-        room1_id = list(state.rooms.values())[0].room_id
-        prop_id = list(state.props.values())[0].prop_id
 
         move_intent = ActionDraft(
             action_type=ActionType.MOVE,
@@ -577,13 +577,6 @@ class TestSimultaneousActions:
             target_id=None,
             elaboration="Hello!",
             parameters={"message": "Hello there!"},
-        )
-
-        examine_intent = ActionDraft(
-            action_type=ActionType.EXAMINE,
-            actor_id=char2_id,
-            target_id=str(prop_id),
-            elaboration="Examine journal",
         )
 
         intents = {char1_id: move_intent, char2_id: shout_intent}

@@ -158,9 +158,6 @@ def _choose_room_for_pending_revelations(context: ActionContext, seed: str) -> R
     if not context.pending_revelations:
         return None
 
-    # Get the fact IDs we're looking for
-    pending_fact_ids = {p["fact_id"] for p in context.pending_revelations}
-
     # Prefer rooms not yet visited by this character; room IDs come from the
     # sanitized location projection, not raw game state.
     visited = set(context.visited_room_ids)

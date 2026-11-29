@@ -688,12 +688,7 @@ def _apply_use(
 
     events = [use_event]
 
-    # Handle consumable use
-    if action.consumes_use and prop.uses_remaining is not None:
-        new_uses = max(0, prop.uses_remaining - 1)
-        # Note: The actual prop state mutation happens in fold_events
-        # We just generate the event here
-
+    # Consumable mutations are applied by fold_events from the generated event.
     # Handle specific prop effects
     if prop.prop_type == PropType.GENERATOR:
         # Generator restores power to zone

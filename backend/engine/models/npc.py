@@ -5,7 +5,7 @@ NPCs have knowledge slices and belief modes that determine how they respond.
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
@@ -14,7 +14,7 @@ from .lore import KnowledgeSlice
 from .state import CharacterSheet, Location
 
 
-class BeliefMode(str, Enum):
+class BeliefMode(StrEnum):
     """How an NPC relates to their knowledge."""
 
     CORRECT = "correct"  # Knows the truth, tells it straight
@@ -25,7 +25,7 @@ class BeliefMode(str, Enum):
     HOTEL_DIRECT = "hotel_direct"  # The hotel speaking through them
 
 
-class NPCRole(str, Enum):
+class NPCRole(StrEnum):
     """NPC roles in the scenario."""
 
     STAFF = "staff"  # Hotel staff (caretaker, cook, groundskeeper)

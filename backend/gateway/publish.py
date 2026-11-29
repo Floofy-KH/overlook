@@ -48,7 +48,10 @@ class WebSocketManager:
             self._character_to_player[session_id][character_id] = player_id
 
         logger.info(
-            f"WebSocket registered: session={session_id}, player={player_id}, character={character_id}"
+            "WebSocket registered: session=%s, player=%s, character=%s",
+            session_id,
+            player_id,
+            character_id,
         )
 
     def unregister_connection(self, session_id: SessionId, player_id: PlayerId) -> None:

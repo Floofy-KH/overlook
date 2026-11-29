@@ -1,6 +1,7 @@
 """Communication resolution for the Nightshift engine.
 
-Handles talk, shout, phone, intercom, journal communication with degradation and witness determination.
+Handles talk, shout, phone, intercom, and journal communication, including degradation and
+witness determination.
 Pure domain logic - no framework imports, no I/O, no LLM calls.
 """
 
@@ -12,6 +13,7 @@ from ..models import (
     CharacterId,
     CharacterSheet,
     GameState,
+    LoreTier,
     PropType,
     Room,
     RoomId,
@@ -192,7 +194,7 @@ def _resolve_shout(
             witnesses.append(char.character_id)
 
     # Adjacent rooms
-    for direction, adj_room_id in current_room.connected_room_ids.items():
+    for adj_room_id in current_room.connected_room_ids.values():
         adj_room = state.get_room(adj_room_id)
         if adj_room:
             for char in state.get_characters_in_room(adj_room_id):
@@ -721,7 +723,7 @@ def determine_witnesses(
             for char in state.get_characters_in_room(actor.location.room_id):
                 if char.character_id != actor.character_id:
                     witnesses.append(char.character_id)
-            for direction, adj_room_id in current_room.connected_room_ids.items():
+            for adj_room_id in current_room.connected_room_ids.values():
                 for char in state.get_characters_in_room(adj_room_id):
                     if char.character_id != actor.character_id:
                         witnesses.append(char.character_id)
@@ -748,7 +750,3 @@ def _room_has_prop_type(room: Room | None, prop_type: PropType, state: GameState
         if prop.prop_type == prop_type:
             return True
     return False
-
-
-# Need to import LoreTier
-from ..models import LoreTier
