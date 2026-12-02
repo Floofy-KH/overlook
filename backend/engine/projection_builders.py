@@ -64,6 +64,7 @@ def build_location_projection(state: GameState, character: CharacterSheet) -> di
         "visited_room_ids": sorted(visited_room_ids, key=str),
         "room_visit_path": room_visit_path,
         "room_name": room.name if room else "Unknown",
+        "room_description": room.description if room else "",
         "zone_name": zone.name if zone else "Unknown",
     }
 

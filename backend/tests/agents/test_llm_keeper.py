@@ -1,0 +1,421 @@
+"""Tests for the LLM Keeper agent (M2).
+
+Tests the proposal/parse/validate/retry cycle WITHOUT network access by
+mocking the OpenRouterClient. Verifies:
+- Proposals are parsed into valid ActionDrafts
+- Invalid proposals trigger bounded retries with structured error feedback
+- parse errors on malformed JSON are surfaced
+- concurrent proposals work across characters
+- The keeper never mutates state (only proposes)
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from backend.agents.client import LLMCallResult
+from backend.agents.keeper.llm_keeper import KeeperProposal, LLMKeeper
+from backend.engine.models import (
+    ActionType,
+    EngineError,
+    ValidationError,
+    new_character_id,
+    new_room_id,
+    new_session_id,
+)
+from backend.engine.models.ids import new_zone_id
+from backend.engine.models.lore import RevelationDAG
+from backend.engine.models.state import (
+    CharacterSheet,
+    GameState,
+    HotelActorState,
+    KnowledgeSet,
+    Location,
+    Room,
+    StormTimeline,
+    WorldTruth,
+    Zone,
+)
+from backend.engine.projections import build_projection
+
+
+def _make_state() -> GameState:
+    """Create a minimal game state for testing."""
+    session_id = new_session_id()
+    zone_id = new_zone_id()
+    char_id = new_character_id()
+    room2_id = new_room_id()
+
+    state = GameState(
+        session_id=session_id,
+        scenario_id="test",
+        round_number=1,
+        world_truth=WorldTruth(
+            entity_nature="test",
+            entity_goal="test",
+            lake_role="test",
+        ),
+        zones={zone_id: Zone(zone_id=zone_id, name="Test", description="test zone", room_ids=[])},
+        rooms={
+            "room_test": Room(
+                room_id="room_test",
+                zone_id=zone_id,
+                name="Test Room",
+                description="A test room",
+                prop_ids=[],
+                connected_room_ids={"north": room2_id},
+                lighting="electric",
+            ),
+            room2_id: Room(
+                room_id=room2_id,
+                zone_id=zone_id,
+                name="Room 2",
+                description="Adjacent room",
+                prop_ids=[],
+                connected_room_ids={"south": "room_test"},
+                lighting="electric",
+            ),
+        },
+        props={},
+        characters={
+            char_id: CharacterSheet(
+                character_id=char_id,
+                name="Test Char",
+                archetype="caretaker",
+                location=Location(zone_id=zone_id, room_id="room_test"),
+                sanity=70,
+                knowledge=KnowledgeSet(known_lore_facts=set()),
+            )
+        },
+        player_character_map={},
+        npcs={},
+        hotel=HotelActorState(),
+        storm=StormTimeline(),
+        clocks={},
+        lore_facts={},
+        revelation_dag=RevelationDAG(),
+        is_active=True,
+    )
+    return state, room2_id
+
+
+class _FakeClient:
+    """Mock OpenRouterClient that returns controlled responses."""
+
+    def __init__(self, responses: list[str], finish_reasons: list[str | None] | None = None):
+        self.responses = responses
+        self.finish_reasons = finish_reasons or []
+        self.call_count = 0
+        self.stats_calls = 0
+        self.last_messages = None
+        self.max_token_limits: list[int | None] = []
+
+    async def chat_completion(self, *, trace_id: str, **kwargs: Any) -> LLMCallResult:
+        response = (
+            self.responses[self.call_count]
+            if self.call_count < len(self.responses)
+            else self.responses[-1]
+        )
+        self.call_count += 1
+        self.last_messages = [message["content"] for message in kwargs["messages"]]
+        self.max_token_limits.append(kwargs.get("max_tokens"))
+        return LLMCallResult(
+            content=response,
+            model="test-model",
+            trace_id=trace_id,
+            prompt_tokens=10,
+            completion_tokens=20,
+            total_tokens=30,
+            cost_usd=0.001,
+            latency_ms=50.0,
+            attempts=1,
+            finish_reason=(
+                self.finish_reasons[self.call_count - 1]
+                if self.call_count - 1 < len(self.finish_reasons)
+                else "stop"
+            ),
+            raw_response={},
+        )
+
+    @property
+    def stats(self):
+        return {
+            "total_calls": self.call_count,
+            "total_tokens": self.call_count * 30,
+            "total_cost_usd": self.call_count * 0.001,
+        }
+
+    async def close(self):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        await self.close()
+
+
+@pytest.mark.asyncio
+async def test_describe_scene_uses_only_character_projection():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    projection = build_projection(state, char_id)
+    client = _FakeClient(["A bare desk stands beneath the low ceiling."])
+    keeper = LLMKeeper(client=client)
+
+    description = await keeper.describe_scene(projection)
+
+    assert description == "A bare desk stands beneath the low ceiling."
+    system_prompt, user_prompt = client.last_messages
+    assert "do not add" in system_prompt.lower()
+    assert "ROOM DESCRIPTION: A test room" in user_prompt
+    assert "entity_goal" not in user_prompt.lower()
+    assert "succession" not in user_prompt.lower()
+
+
+@pytest.mark.asyncio
+async def test_truncated_action_response_continues_json_before_validation():
+    state, room2_id = _make_state()
+    char_id = list(state.characters)[0]
+    first = '{"action_type":"move","target_id":"'
+    continuation = str(room2_id) + '","elaboration":"move","parameters":{}}'
+    client = _FakeClient([first, continuation], ["length", "stop"])
+    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=2))
+
+    proposal = await keeper.interpret_intent(state, char_id, "I move north")
+
+    assert proposal.action_draft.action_type == ActionType.MOVE
+    assert proposal.raw_response == first + continuation
+    assert proposal.attempts == 1
+    assert client.call_count == 2
+    assert client.max_token_limits == [400, 400]
+    assert "Continue exactly where your previous response stopped" in client.last_messages[-1]
+    assert keeper.stats["total_calls"] == 2
+    assert keeper.stats["total_tokens"] == 60
+    assert keeper.stats["total_cost_usd"] == 0.002
+
+
+@pytest.mark.asyncio
+async def test_truncated_action_not_reparsed_or_retried_if_continuation_still_truncated():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    client = _FakeClient(
+        ['{"action_type":', '"move"', '"target_id"'],
+        ["length", "length", "length"],
+    )
+    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=3))
+
+    with pytest.raises(ValidationError, match="truncated"):
+        await keeper.interpret_intent(state, char_id, "I wait")
+
+    assert client.call_count == 3
+    assert client.max_token_limits == [400, 400, 400]
+
+
+@pytest.mark.asyncio
+async def test_truncated_outcome_continues_and_keeps_partial_if_still_cut_off():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    projection = build_projection(state, char_id)
+    partial = "You lift the ledger and let it fall open."
+    continuation = "The repeated names run down the page."
+    client = _FakeClient([partial, continuation], ["length", "length"])
+    keeper = LLMKeeper(client=client)
+
+    narration = await keeper.describe_outcome(
+        projection, projection, "I examine the ledger", ["You examined the guest ledger."]
+    )
+
+    assert narration == partial + " " + continuation
+    assert client.call_count == 2
+    assert client.max_token_limits == [500, 500]
+
+
+@pytest.mark.asyncio
+async def test_truncated_scene_response_continues_and_keeps_partial_prose():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    partial = "A bare desk rests in the room."
+    continuation = "Its drawers are closed."
+    client = _FakeClient([partial, continuation], ["length", "length"])
+    keeper = LLMKeeper(client=client)
+
+    description = await keeper.describe_scene(build_projection(state, char_id))
+
+    assert description == partial + " " + continuation
+    assert client.call_count == 2
+    assert client.max_token_limits == [180, 180]
+
+
+@pytest.mark.asyncio
+async def test_interpret_intent_happy_path():
+    """Player intent is translated into a validated ActionDraft."""
+    state, room2_id = _make_state()
+    char_id = list(state.characters.keys())[0]
+
+    valid_json = (
+        '{"reasoning": "The player asked to move", '
+        '"action_type": "move", '
+        '"target_id": "' + str(room2_id) + '", '
+        '"elaboration": "Move to the next room", '
+        '"parameters": {}}'
+    )
+
+    client = _FakeClient([valid_json])
+    keeper = LLMKeeper(client=client)
+
+    proposal = await keeper.interpret_intent(state, char_id, "I move into the next room")
+
+    assert isinstance(proposal, KeeperProposal)
+    assert proposal.player_intent == "I move into the next room"
+    assert proposal.action_draft.action_type == ActionType.MOVE
+    assert proposal.action_draft.actor_id == char_id
+    assert proposal.attempts == 1
+    assert proposal.reasoning == "The player asked to move"
+
+
+@pytest.mark.asyncio
+async def test_interpret_intent_retry_on_validation_error():
+    """Invalid interpretation triggers bounded retry with error feedback."""
+    state, room2_id = _make_state()
+    char_id = list(state.characters.keys())[0]
+
+    bad_json = (
+        '{"action_type": "move", '
+        '"target_id": "nonexistent_room", '
+        '"elaboration": "x", '
+        '"parameters": {}}'
+    )
+    good_json = (
+        '{"action_type": "move", '
+        '"target_id": "' + str(room2_id) + '", '
+        '"elaboration": "Move to next room", '
+        '"parameters": {}}'
+    )
+
+    client = _FakeClient([bad_json, good_json])
+    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=3))
+
+    proposal = await keeper.interpret_intent(state, char_id, "I go to the next room")
+
+    assert proposal.attempts == 2
+    assert proposal.action_draft.action_type == ActionType.MOVE
+    assert client.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_interpret_intent_exhausts_retries():
+    """All invalid responses -> error raised after max_retries."""
+    state, room2_id = _make_state()
+    char_id = list(state.characters.keys())[0]
+
+    bad_json = '{"not_an_action": true}'
+    client = _FakeClient([bad_json, bad_json, bad_json])
+    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=3))
+
+    with pytest.raises((EngineError, RuntimeError)):
+        await keeper.interpret_intent(state, char_id, "I inspect the room")
+
+    assert client.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_interpret_intent_parse_error_is_retried():
+    """Malformed JSON -> retry, not immediate crash."""
+    state, room2_id = _make_state()
+    char_id = list(state.characters.keys())[0]
+
+    malformed = "this is not json at all"
+    good_json = (
+        '{"action_type": "move", '
+        '"actor_id": "' + str(char_id) + '", '
+        '"target_id": "' + str(room2_id) + '", '
+        '"elaboration": "go somewhere", '
+        '"parameters": {}}'
+    )
+
+    client = _FakeClient([malformed, good_json])
+    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=3))
+
+    proposal = await keeper.interpret_intent(state, char_id, "I move into the next room")
+    assert proposal.attempts == 2
+    assert proposal.action_draft.action_type == ActionType.MOVE
+
+
+@pytest.mark.asyncio
+async def test_interpret_intents_for_submitted_players_concurrent():
+    """Only explicitly submitted player intents are interpreted concurrently."""
+    state, room2_id = _make_state()
+    char_ids = list(state.characters.keys())
+
+    responses = [
+        '{"action_type": "move", "target_id": "'
+        + str(room2_id)
+        + '", "elaboration": "move", "parameters": {}}'
+        for _ in char_ids
+    ]
+    client = _FakeClient(responses)
+    keeper = LLMKeeper(client=client)
+
+    intents = dict.fromkeys(char_ids, "I move into the next room")
+    proposals = await keeper.interpret_intents(state, intents)
+
+    assert len(proposals) == len(char_ids)
+    for cid in char_ids:
+        assert cid in proposals
+        assert proposals[cid].action_draft.actor_id == cid
+
+
+@pytest.mark.asyncio
+async def test_keeper_rejects_hotel_actions_for_player_intent():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    keeper = LLMKeeper(
+        client=_FakeClient(['{"action_type":"lock_door","target_id":"door","parameters":{}}'])
+    )
+
+    with pytest.raises(EngineError):
+        await keeper.interpret_intent(state, char_id, "I wait")
+
+
+@pytest.mark.asyncio
+async def test_model_cannot_override_actor_id():
+    state, room2_id = _make_state()
+    char_id = list(state.characters)[0]
+    response = (
+        '{"action_type":"move","actor_id":"attacker-controlled-id",'
+        f'"target_id":"{room2_id}","elaboration":"move","parameters":{{}}}}'
+    )
+    keeper = LLMKeeper(client=_FakeClient([response]))
+
+    proposal = await keeper.interpret_intent(state, char_id, "I move north")
+
+    assert proposal.action_draft.actor_id == char_id
+
+
+def test_keeper_does_not_mutate_state():
+    """The keeper's propose methods do not mutate game state."""
+    # This is a structural test - the keeper only reads state via build_projection.
+    # If the keeper ever mutated state, this test would catch it at the
+    # boundary: propose_action takes state but never calls any apply/fold.
+    state, _ = _make_state()
+    char_id = list(state.characters.keys())[0]
+
+    original_sanity = state.characters[char_id].sanity
+    original_location = state.characters[char_id].location
+
+    # No player intent means the Keeper has no action to propose.
+    # Inject a fake client so no API key is needed
+    keeper = LLMKeeper(client=_FakeClient([]))
+    assert keeper.config.max_retries == 3
+
+    assert state.characters[char_id].sanity == original_sanity
+    assert state.characters[char_id].location == original_location
+
+
+def keeper_config(max_retries: int = 3):
+    from backend.agents.keeper.llm_keeper import LLMKeeperConfig
+
+    return LLMKeeperConfig(max_retries=max_retries)

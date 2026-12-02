@@ -365,6 +365,8 @@ class TestProjectionBuilders:
         assert location["zone_id"] == char1.location.zone_id
         assert "adjacent_room_ids" in location
         assert "room_name" in location
+        assert isinstance(location["room_description"], str)
+        assert location["room_description"] == state.rooms[char1.location.room_id].description
         assert "zone_name" in location
 
     def test_build_visible_props_same_room_only(self):

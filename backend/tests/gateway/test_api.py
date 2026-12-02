@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from fastapi.testclient import TestClient
+
+from backend.engine.models import CharacterId, PlayerId, SessionId
+from backend.gateway.api import create_app
+from backend.gateway.persistence import PlayerSessionInfo
+
+
+class _Store:
+    def __init__(self, *, round_number: int = 0):
+        self.state = SimpleNamespace(round_number=round_number, is_active=True, characters={})
+        self.player_a = PlayerId("player-a")
+        self.player_b = PlayerId("player-b")
+        self.character_a = CharacterId("character-a")
+        self.character_b = CharacterId("character-b")
+        self.state.characters = {
+            self.character_a: object(),
+            self.character_b: object(),
+        }
+        self.session_id = SessionId("session-1")
+        self.players = [
+            PlayerSessionInfo(
+                player_id=self.player_a,
+                session_id=self.session_id,
+                character_id=self.character_a,
+                joined_at=None,
+                is_connected=True,
+            ),
+            PlayerSessionInfo(
+                player_id=self.player_b,
+                session_id=self.session_id,
+                character_id=self.character_b,
+                joined_at=None,
+                is_connected=True,
+            ),
+            PlayerSessionInfo(
+                player_id=PlayerId("keeper"),
+                session_id=self.session_id,
+                character_id=None,
+                joined_at=None,
+                is_connected=True,
+                is_keeper=True,
+            ),
+        ]
+
+    def load_game_state(self, session_id):
+        if str(session_id) != str(self.session_id):
+            return None
+        return self.state
+
+    def get_player_character_map(self, session_id):
+        return {
+            self.player_a: self.character_a,
+            self.player_b: self.character_b,
+        }
+
+    def get_players(self, session_id):
+        return self.players
+
+
+class _Keeper:
+    stats = {"total_calls": 2, "total_tokens": 50, "total_cost_usd": 0.01}
+
+
+def _client(monkeypatch, round_number: int = 0):
+    store = _Store(round_number=round_number)
+    run_round = AsyncMock(
+        return_value=SimpleNamespace(
+            session_id=store.session_id,
+            round_number=round_number + 1,
+            success=True,
+            events_generated=3,
+            narration=SimpleNamespace(
+                keeper_summary="Two actions resolved.",
+                character_narrations={
+                    store.character_a: SimpleNamespace(
+                        prose_summary="Alice looks around.", event_summaries=["examined"]
+                    )
+                },
+            ),
+        )
+    )
+    import backend.gateway.api as api
+
+    monkeypatch.setattr(api, "run_round_async", run_round)
+    client = TestClient(create_app(store, _Keeper()))
+    return client, store, run_round
+
+
+def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
+    import backend.gateway.api as api
+
+    client, store, _ = _client(monkeypatch)
+    keeper = _Keeper()
+    keeper.describe_scene = AsyncMock(return_value="A ledger rests on the desk.")
+    client = TestClient(create_app(store, keeper))
+    monkeypatch.setattr(
+        api,
+        "build_projection",
+        lambda state, character_id: SimpleNamespace(
+            location={"room_name": "Lobby", "room_description": "Rotunda."}
+        ),
+    )
+
+    response = client.get("/sessions/session-1/players/player-a/opening")
+    unknown = client.get("/sessions/session-1/players/stranger/opening")
+
+    assert response.status_code == 200
+    assert response.json()["opening"] == "You're in the Lobby. A ledger rests on the desk."
+    assert "player-b" not in response.text
+    assert unknown.status_code == 403
+    keeper.describe_scene.assert_awaited_once()
+
+
+def test_resolve_requires_all_assigned_player_intents_and_forwards_characters(monkeypatch):
+    client, store, run_round = _client(monkeypatch)
+    response = client.post(
+        "/sessions/session-1/rounds/1/resolve",
+        json={"intents": {"player-a": "I examine the ledger", "player-b": "I wait"}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["keeper_summary"] == "Two actions resolved."
+    assert response.json()["characters"][str(store.character_a)]["prose_summary"] == (
+        "Alice looks around."
+    )
+    assert run_round.await_args.kwargs["player_intents"] == {
+        store.character_a: "I examine the ledger",
+        store.character_b: "I wait",
+    }
+
+
+def test_resolve_rejects_missing_or_unknown_players(monkeypatch):
+    client, _, _ = _client(monkeypatch)
+    missing = client.post(
+        "/sessions/session-1/rounds/1/resolve",
+        json={"intents": {"player-a": "I wait"}},
+    )
+    unknown = client.post(
+        "/sessions/session-1/rounds/1/resolve",
+        json={"intents": {"player-a": "I wait", "intruder": "I wait"}},
+    )
+
+    assert missing.status_code == 422
+    assert unknown.status_code == 403
+
+
+def test_resolve_rejects_wrong_round_and_blank_intents(monkeypatch):
+    client, _, _ = _client(monkeypatch, round_number=4)
+    wrong_round = client.post(
+        "/sessions/session-1/rounds/4/resolve",
+        json={"intents": {"player-a": "I wait", "player-b": "I wait"}},
+    )
+    blank = client.post(
+        "/sessions/session-1/rounds/5/resolve",
+        json={"intents": {"player-a": " ", "player-b": "I wait"}},
+    )
+
+    assert wrong_round.status_code == 409
+    assert blank.status_code == 422
+
+
+def test_resolve_rejects_inactive_session(monkeypatch):
+    client, store, run_round = _client(monkeypatch)
+    store.state.is_active = False
+    response = client.post(
+        "/sessions/session-1/rounds/1/resolve",
+        json={"intents": {"player-a": "I wait", "player-b": "I wait"}},
+    )
+
+    assert response.status_code == 409
+    run_round.assert_not_awaited()
+
+
+def test_resolve_rejects_intents_over_limit(monkeypatch):
+    client, _, run_round = _client(monkeypatch)
+    response = client.post(
+        "/sessions/session-1/rounds/1/resolve",
+        json={
+            "intents": {
+                "player-a": "x" * 2001,
+                "player-b": "I wait",
+            }
+        },
+    )
+
+    assert response.status_code == 422
+    run_round.assert_not_awaited()
+
+
+def test_resolve_returns_not_found_for_unknown_session(monkeypatch):
+    client, _, _ = _client(monkeypatch)
+    response = client.post(
+        "/sessions/unknown/rounds/1/resolve",
+        json={"intents": {"player-a": "I wait", "player-b": "I wait"}},
+    )
+
+    assert response.status_code == 404
