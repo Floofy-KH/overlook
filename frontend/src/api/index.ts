@@ -22,6 +22,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const sessions = {
   list: (): Promise<SessionSummary[]> => request("/sessions"),
+  delete: (session_id: string): Promise<{ session_id: string; deleted: boolean }> =>
+    request(`/sessions/${session_id}`, { method: "DELETE" }),
 };
 
 export const players = {

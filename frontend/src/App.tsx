@@ -18,6 +18,7 @@ export function App() {
   const [sessionsList, setSessionsList] = useState<SessionSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Set<string>>(new Set());
 
   const [sessionId, setSessionId] = useState<SessionId | null>(null);
   const [playerId, setPlayerId] = useState<PlayerId | null>(null);
@@ -42,6 +43,28 @@ export function App() {
   useEffect(() => {
     loadSessions();
   }, [loadSessions]);
+
+  const handleDelete = useCallback(
+    async (sessionId: SessionId) => {
+      setError(null);
+      setDeleting((prev) => new Set([...prev, sessionId]));
+      try {
+        await sessions.delete(sessionId);
+        setSessionsList((prev) => prev.filter((s) => s.session_id !== sessionId));
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to delete session.",
+        );
+      } finally {
+        setDeleting((prev) => {
+          const next = new Set(prev);
+          next.delete(sessionId);
+          return next;
+        });
+      }
+    },
+    [],
+  );
 
   const handleJoin = useCallback(
     async (sessionId: SessionId, playerId: PlayerId) => {
@@ -102,6 +125,18 @@ export function App() {
               >
                 Join
               </button>
+              {deleting.has(s.session_id) ? (
+                <button className="session-delete" disabled>
+                  Deleting…
+                </button>
+              ) : (
+                <button
+                  className="session-delete"
+                  onClick={() => handleDelete(s.session_id)}
+                >
+                  Delete
+                </button>
+              )}
             </div>
           ))}
         </div>
