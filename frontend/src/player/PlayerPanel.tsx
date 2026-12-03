@@ -31,6 +31,7 @@ export function PlayerPanel({
   const wsRef = useRef<WebSocket | null>(null);
   const [entries, setEntries] = useState<FeedEntry[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [nextRound, setNextRound] = useState(1);
 
   const entryIdRef = useRef(0);
 
@@ -88,9 +89,10 @@ export function PlayerPanel({
   const handleSubmit = async (intent: string) => {
     setSubmitting(true);
     try {
-      const res: ResolveRoundResponse = await rounds.resolve(sessionId, 0, {
+      const res: ResolveRoundResponse = await rounds.resolve(sessionId, nextRound, {
         intents: { [playerId]: intent },
       });
+      setNextRound(res.round_number + 1);
       addEntry("narration", res.characters[characterId]?.prose_summary ?? intent, res.round_number);
       if (res.characters[characterId]?.event_summaries) {
         addEntry(
