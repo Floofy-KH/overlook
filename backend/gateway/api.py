@@ -35,6 +35,21 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
     """Create the gateway API using the application's configured stores/agent."""
     app = FastAPI(title="Overlook Gateway", version="0.1.0")
 
+    @app.get("/sessions")
+    async def list_sessions() -> list[dict]:
+        """List all sessions for the lobby."""
+        sessions = session_store.list_sessions()
+        return [
+            {
+                "session_id": str(s.session_id),
+                "name": s.name,
+                "scenario_id": s.scenario_id,
+                "max_players": s.max_players,
+                "is_active": s.is_active,
+            }
+            for s in sessions
+        ]
+
     @app.get("/sessions/{session_id}/players/{player_id}/opening")
     async def opening_scene(session_id: str, player_id: str) -> dict:
         """Return only this player's scene; production auth must bind player_id."""
