@@ -1,0 +1,170 @@
+"""Nightshift gateway application entry point.
+
+Wires together:
+- session store + event store (SQLite WAL)
+- LLM Keeper agent (OpenRouter)
+- FastAPI app: session CRUD, intent resolution, WebSocket fan-out
+
+Run:
+
+    OVERLOOK_OPENAI_KEY=... .venv/Scripts/python -m backend.gateway.main
+
+or via uvicorn:
+
+    OVERLOOK_OPENAI_KEY=... uvicorn backend.gateway.main:app
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+
+from backend.agents.keeper.llm_keeper import LLMKeeper, LLMKeeperConfig
+from backend.engine.models import CharacterId, PlayerId, SessionId
+from backend.engine.persistence import create_event_store
+from backend.gateway.api import create_app
+from backend.gateway.persistence import create_session_store
+from backend.gateway.publish import WebSocketManager, get_ws_manager
+from backend.scenarios.loader import initialize_state, load_scenario
+
+DEFAULT_DB_PATH = Path("overlook.db")
+DEFAULT_SCENARIO_PATH = Path("backend/scenarios/m1_test.yaml")
+
+
+def build_app(
+    *,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    scenario_path: Path | str = DEFAULT_SCENARIO_PATH,
+    keeper: LLMKeeper | None = None,
+) -> tuple:
+    """Build the FastAPI app with session store, event store, and keeper.
+
+    Returns ``(app, session_store, keeper)`` for testing / inspection.
+    """
+    db_path = Path(db_path)
+    scenario_path = Path(scenario_path)
+
+    scenario = load_scenario(scenario_path)
+
+    event_store = create_event_store(
+        db_path=db_path,
+        snapshot_interval=5,
+        wal_mode=True,
+    )
+    session_store = create_session_store(
+        db_path=db_path,
+        event_store=event_store,
+    )
+
+    # Pre-create the session from the scenario so players can join it.
+    sid = session_store.create_session(
+        scenario_id=scenario.scenario_id,
+        name=f"Nightshift — {scenario.scenario_id}",
+        max_players=4,
+    )
+
+    # Initialize game state and persist it so round 1 can load it.
+    initial_state = initialize_state(scenario, SessionId(str(sid.session_id)))
+    session_store.save_game_state(initial_state, snapshot=True)
+
+    if keeper is None:
+        keeper = LLMKeeper(
+            config=LLMKeeperConfig(
+                model=os.getenv("OVERLOOK_MODEL", "openrouter/auto"),
+                max_retries=3,
+            )
+        )
+
+    app = create_app(session_store=session_store, keeper=keeper)
+
+    # Attach shared objects for the WebSocket route and dependency access.
+    app.state.session_store = session_store  # type: ignore[attr-defined]
+    app.state.event_store = event_store  # type: ignore[attr-defined]
+    app.state.scenario = scenario  # type: ignore[attr-defined]
+    app.state.initial_state = initial_state  # type: ignore[attr-defined]
+    app.state.ws_manager = get_ws_manager()  # type: ignore[attr-defined]
+
+    @app.post("/sessions/{session_id}/players/{player_id}/join")
+    async def join_session(session_id: str, player_id: str):
+        """Register a player in a session (assigns them to their scenario character)."""
+        sid = SessionId(session_id)
+        pid = PlayerId(player_id)
+        state = session_store.load_game_state(sid)
+        if state is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        character_id = state.player_character_map.get(pid)
+        if character_id is None:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Player {player_id} is not assigned a character in this session",
+            )
+
+        session_store.add_player(
+            sid,
+            player_id=pid,
+            character_id=character_id,
+            is_keeper=False,
+        )
+        session_store.set_player_connected(sid, pid, True)
+
+        return {
+            "session_id": str(sid),
+            "player_id": str(pid),
+            "character_id": str(character_id),
+        }
+
+    @app.websocket("/ws/sessions/{session_id}/players/{player_id}")
+    async def websocket_endpoint(websocket: WebSocket, session_id: str, player_id: str):
+        """WebSocket for a player: receive intents, stream narration."""
+        sid = SessionId(session_id)
+        pid = PlayerId(player_id)
+        state = session_store.load_game_state(sid)
+        if state is None:
+            await websocket.close(code=4004, reason="Session not found")
+            return
+
+        character_id = state.player_character_map.get(pid)
+        if character_id is None:
+            await websocket.close(code=4003, reason="Player not assigned to this session")
+            return
+
+        await websocket.accept()
+
+        ws_manager: WebSocketManager = app.state.ws_manager  # type: ignore[attr-defined]
+        ws_manager.register_connection(sid, pid, websocket, CharacterId(character_id))
+
+        try:
+            while True:
+                _ = await websocket.receive_text()
+                # Intents are submitted via the HTTP resolve endpoint; the socket
+                # stays open to stream per-player narration fan-out.
+                await websocket.send_text(
+                    json.dumps({"type": "ack", "round_number": state.round_number})
+                )
+        except WebSocketDisconnect:
+            pass
+        finally:
+            ws_manager.unregister_connection(sid, pid)
+
+    return app, session_store, keeper
+
+
+app, session_store, keeper = build_app()
+
+
+def main() -> None:
+    """CLI entry point."""
+    host = os.getenv("OVERLOOK_HOST", "127.0.0.1")
+    port = int(os.getenv("OVERLOOK_PORT", "8000"))
+    reload = os.getenv("OVERLOOK_RELOAD", "0") == "1"
+    import uvicorn
+
+    uvicorn.run("backend.gateway.main:app", host=host, port=port, reload=reload)
+
+
+if __name__ == "__main__":
+    main()

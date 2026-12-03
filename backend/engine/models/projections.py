@@ -398,39 +398,22 @@ def build_npc_projection(
     if not char_sheet:
         raise ValueError(f"NPC {npc.npc_id} has no character sheet")
 
-    knowledge_slice = state.npcs.get(
-        npc.knowledge_slice_id
-    )  # This needs fixing - should look up slice
-    room = state.get_room(char_sheet.location.room_id)
-
-    # Perceived characters in room (filtered by belief mode)
-    perceived = []
-    if room:
-        for other in state.get_characters_in_room(room.room_id):
-            if other.character_id != char_sheet.character_id:
-                perceived.append(_perceive_character(other, npc.belief_mode))
-
-    # Recent events relevant to NPC
-    recent_events = []
-    for event in state.event_log[-context.max_events :]:
-        if char_sheet.character_id in getattr(event, "witness_ids", []):
-            recent_events.append(event)
-
-    return NPCProjection(
-        projection_type=ProjectionType.NPC,
-        recipient_id=npc.npc_id,
-        npc_id=npc.npc_id,
-        session_id=state.session_id,
-        round_number=state.round_number,
-        timestamp="",
-        belief_mode=npc.belief_mode,
-        knowledge_slice=knowledge_slice,
-        own_character=char_sheet,
-        perceived_characters=perceived,
-        recent_events=recent_events,
-        motivation=npc.motivation,
-        fear=npc.fear,
-    )
+    # Knowledge slice data stored on NPC's character sheet custom_data
+    # during scenario loading (see backend/scenarios/loader.py)
+    slice_cd = char_sheet.custom_data or {}
+    knowledge_slice = {
+        "slice_id": slice_cd.get("knowledge_slice", ""),
+        "name": slice_cd.get("knowledge_slice_name", ""),
+        "description": slice_cd.get("knowledge_slice_description", ""),
+        "lore_fact_ids": list(
+            char_sheet.knowledge.known_lore_facts
+            if char_sheet.knowledge
+            else set()
+        ),
+        "belief_mode": slice_cd.get("belief_mode", "correct"),
+        "corruption_level": 0.0,
+        "source": slice_cd.get("belief_mode", "correct"),
+    }
 
 
 def build_narrator_projection(

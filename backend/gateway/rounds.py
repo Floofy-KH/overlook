@@ -9,10 +9,24 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
+import logging
+
 from ..agents.keeper.llm_keeper import LLMKeeper
 from ..agents.keeper.scripted import ScriptedKeeper
+from ..agents.narrator import Narrator, NarratorConfig
+from ..agents.voices import NPCVoices, NPCVoicesConfig
 from ..engine.events import fold_events
-from ..engine.models import SessionId
+from ..engine.models import CharacterId, NPCId, SessionId
+from ..engine.models.npc import NPC
+from ..engine.models.projections import (
+    NPCProjection,
+    NarratorProjection,
+    ProjectionContext,
+    ProjectionType,
+    build_npc_projection,
+    build_narrator_projection,
+)
+from ..engine.projections import build_projection
 from ..engine.persistence import EventStore
 from ..gateway.persistence import SessionStore
 from .intent_collector import collect_intents
@@ -23,6 +37,8 @@ from .resolution import (
     apply_round_end,
     resolve_intents,
 )
+
+logger = logging.getLogger("nightshift.gateway.rounds")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,10 +72,14 @@ class RoundLoop:
         session_store: SessionStore,
         event_store: EventStore | None = None,
         keeper: ScriptedKeeper | LLMKeeper | None = None,
+        voices: NPCVoices | None = None,
+        narrator: Narrator | None = None,
     ):
         self.session_store = session_store
         self.event_store = event_store or session_store.get_event_store()
         self._keeper = keeper or ScriptedKeeper()
+        self._voices = voices or NPCVoices()
+        self._narrator = narrator or Narrator()
 
     def run_round(self, session_id: SessionId) -> RoundResult:
         """Execute a complete round for the given session (M1 sync path).
@@ -306,7 +326,90 @@ class RoundLoop:
             all_events.extend(round_end_events)
             state = fold_events(tuple(round_end_events), state)
 
-            # 7. NARRATE EVENTS (deterministic summaries, optionally enriched by
+            # 7. NPC VOICES — each NPC speaks from its knowledge slice + belief mode.
+            #    Called concurrently (hard rule #5). Returns dialogue proposals.
+            npc_dialogues = {}
+            if state.npcs:
+                npc_projections_list = []
+                for npc_id in state.npcs:
+                    npc = state.npcs[npc_id]
+                    if isinstance(npc, NPC):
+                        npc_projections_list.append(npc)
+                if npc_projections_list:
+                    voice_results = await asyncio.gather(
+                        *(
+                            self._voices.respond(
+                                build_npc_projection(state, npc, ProjectionContext(
+                                    projection_type=ProjectionType.NPC,
+                                    recipient_id=npc.npc_id,
+                                    session_id=state.session_id,
+                                    round_number=round_number,
+                                    timestamp=state.timestamp or "",
+                                    include_private_thoughts=False,
+                                    include_hidden_truth=False,
+                                    max_events=10,
+                                )),
+                                player_said="",
+                                trace_id=str(round_start_event.trace_id),
+                            )
+                            for npc in npc_projections_list
+                        ),
+                        return_exceptions=True,
+                    )
+                    for npc, result in zip(npc_projections_list, voice_results, strict=True):
+                        if isinstance(result, Exception):
+                            logger.warning(
+                                "NPC voices failed for %s: %s", npc.npc_id, result
+                            )
+                            continue
+                        npc_dialogues[result.npc_id] = result.dialogue
+
+            # 8. NARRATOR — per-player prose from resolved events, entity-scanned.
+            #    Called concurrently per player character.
+            narrator_prose = {}
+            narrator_requests = []
+            for char_id in state.characters:
+                if char_id in state.npcs:
+                    continue
+                narrator_requests.append((
+                    build_narrator_projection(
+                        state,
+                        char_id,
+                        all_events,
+                        ProjectionContext(
+                            projection_type=ProjectionType.NARRATOR,
+                            recipient_id=str(char_id),
+                            session_id=state.session_id,
+                            round_number=round_number,
+                            timestamp=state.timestamp or "",
+                            include_private_thoughts=False,
+                            include_hidden_truth=False,
+                            max_events=50,
+                        ),
+                    ),
+                    str(round_start_event.trace_id),
+                ))
+
+            if narrator_requests:
+                narrator_results = await asyncio.gather(
+                    *(
+                        self._narrator.narrate(proj, trace_id=trace_id)
+                        for proj, trace_id in narrator_requests
+                    ),
+                    return_exceptions=True,
+                )
+                narrator_char_ids = [
+                    cid for cid in state.characters if cid not in state.npcs
+                ]
+                for char_id, result in zip(narrator_char_ids, narrator_results, strict=True):
+                    if isinstance(result, Exception):
+                        logger.warning(
+                            "Narrator failed for %s: %s", char_id, result
+                        )
+                        continue
+                    narrator_prose[char_id] = result.prose
+
+            # 9. NARRATE EVENTS (deterministic summaries, optionally enriched by
             # the Keeper using only sanitized before/after character projections).
             narration = narrate_events(all_events, state, round_number)
             if isinstance(self._keeper, LLMKeeper):
@@ -350,6 +453,27 @@ class RoundLoop:
                     timestamp=narration.timestamp,
                     events=narration.events,
                     character_narrations=character_narrations,
+                    keeper_summary=narration.keeper_summary,
+                    narrator_notes=narration.narrator_notes,
+                )
+
+            # Override prose with Narrator agent output (entity-scanned).
+            if narrator_prose:
+                final_narrations = {}
+                for char_id, char_narration in narration.character_narrations.items():
+                    prose = narrator_prose.get(char_id, char_narration.prose_summary)
+                    final_narrations[char_id] = type(char_narration)(
+                        character_id=char_id,
+                        prose_summary=prose,
+                        event_summaries=char_narration.event_summaries,
+                        projection=char_narration.projection,
+                    )
+                narration = type(narration)(
+                    session_id=narration.session_id,
+                    round_number=narration.round_number,
+                    timestamp=narration.timestamp,
+                    events=narration.events,
+                    character_narrations=final_narrations,
                     keeper_summary=narration.keeper_summary,
                     narrator_notes=narration.narrator_notes,
                 )
@@ -410,10 +534,17 @@ async def run_round_async(
     session_store: SessionStore,
     keeper: ScriptedKeeper | LLMKeeper | None = None,
     player_intents: dict | None = None,
+    voices: NPCVoices | None = None,
+    narrator: Narrator | None = None,
 ) -> RoundResult:
     """Convenience function to run a single round asynchronously (M2 path).
 
     Creates a RoundLoop and executes one round with concurrent LLM calls.
     """
-    loop = RoundLoop(session_store=session_store, keeper=keeper)
+    loop = RoundLoop(
+        session_store=session_store,
+        keeper=keeper,
+        voices=voices,
+        narrator=narrator,
+    )
     return await loop.run_round_async(session_id, player_intents=player_intents)

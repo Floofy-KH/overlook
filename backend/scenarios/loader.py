@@ -249,6 +249,8 @@ def initialize_state(scenario: Scenario, session_id: SessionId | None = None) ->
                 "role": npc_def.role,
                 "belief_mode": npc_def.belief_mode,
                 "knowledge_slice": npc_def.knowledge_slice,
+                "knowledge_slice_name": slice_def.name if slice_def else "",
+                "knowledge_slice_description": slice_def.description if slice_def else "",
                 "motivation": npc_def.motivation,
                 "fear": npc_def.fear,
             },
