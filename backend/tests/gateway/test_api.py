@@ -134,9 +134,9 @@ def test_resolve_requires_all_assigned_player_intents_and_forwards_characters(mo
     }
 
 
-def test_resolve_rejects_missing_or_unknown_players(monkeypatch):
-    client, _, _ = _client(monkeypatch)
-    missing = client.post(
+def test_resolve_accepts_partial_intents_but_rejects_unknown_players(monkeypatch):
+    client, store, run_round = _client(monkeypatch)
+    partial = client.post(
         "/sessions/session-1/rounds/1/resolve",
         json={"intents": {"player-a": "I wait"}},
     )
@@ -145,7 +145,10 @@ def test_resolve_rejects_missing_or_unknown_players(monkeypatch):
         json={"intents": {"player-a": "I wait", "intruder": "I wait"}},
     )
 
-    assert missing.status_code == 422
+    assert partial.status_code == 200
+    assert run_round.await_args.kwargs["player_intents"] == {
+        store.character_a: "I wait",
+    }
     assert unknown.status_code == 403
 
 

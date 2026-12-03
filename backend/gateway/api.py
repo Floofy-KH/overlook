@@ -117,10 +117,10 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
             for player in session_store.get_players(sid)
             if player.character_id is not None and not player.is_keeper
         }
-        if supplied_player_ids != assigned.keys():
+        if not supplied_player_ids.issubset(assigned):
             raise HTTPException(
-                status_code=422,
-                detail="Submit exactly one intent for every assigned player character",
+                status_code=403,
+                detail="Intent submitted by a player who has not joined this session",
             )
 
         if any(not text.strip() for text in request.intents.values()):
