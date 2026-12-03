@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useState } from "react";
+import type {
+  CharacterId,
+  JoinResult,
+  OpeningScene,
+  PlayerId,
+  SessionId,
+  SessionSummary,
+} from "@/types";
+import { sessions, players, scenes } from "@/api";
+import { PlayerPanel } from "./player/PlayerPanel";
+import { KeeperConsole } from "./console/KeeperConsole";
+
+type View = "lobby" | "player" | "console";
+
+export function App() {
+  const [view, setView] = useState<View>("lobby");
+  const [sessionsList, setSessionsList] = useState<SessionSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [sessionId, setSessionId] = useState<SessionId | null>(null);
+  const [playerId, setPlayerId] = useState<PlayerId | null>(null);
+  const [characterId, setCharacterId] = useState<CharacterId | null>(null);
+  const [openingScene, setOpeningScene] = useState("");
+
+  const loadSessions = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await sessions.list();
+      setSessionsList(list);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load sessions. Is the backend running?",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSessions();
+  }, [loadSessions]);
+
+  const handleJoin = useCallback(
+    async (sessionId: SessionId, playerId: PlayerId) => {
+      setError(null);
+      try {
+        const result: JoinResult = await players.join(sessionId, playerId);
+        setSessionId(result.session_id);
+        setPlayerId(result.player_id);
+        setCharacterId(result.character_id);
+        setView("player");
+
+        const opening: OpeningScene = await scenes.opening(sessionId, playerId);
+        setOpeningScene(opening.opening);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to join session.");
+      }
+    },
+    [],
+  );
+
+  const handleSwitchToConsole = useCallback(() => {
+    setView("console");
+  }, []);
+
+  if (view === "lobby") {
+    return (
+      <div className="app app-lobby">
+        <header className="app-header">
+          <h1>Overlook — Nightshift</h1>
+          <p className="subtitle">1970s cosmic horror game-master engine</p>
+        </header>
+
+        {error && <div className="app-error">{error}</div>}
+
+        <div className="lobby">
+          <h2>Sessions</h2>
+          {loading && <div className="loading">Loading sessions…</div>}
+          {sessionsList.length === 0 && !loading && (
+            <div className="lobby-empty">No sessions available.</div>
+          )}
+          {sessionsList.map((s) => (
+            <div key={s.session_id} className="session-card">
+              <div className="session-info">
+                <div className="session-name">{s.name}</div>
+                <div className="session-meta">
+                  Scenario: {s.scenario_id} &nbsp;|&nbsp;
+                  Max players: {s.max_players} &nbsp;|&nbsp;
+                  Status: {s.is_active ? "Active" : "Inactive"}
+                </div>
+              </div>
+              <button
+                className="session-join"
+                onClick={() => {
+                  const pid = `player-${Math.random().toString(36).slice(2, 8)}`;
+                  handleJoin(s.session_id, pid);
+                }}
+                disabled={loading || !s.is_active}
+              >
+                Join
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (view === "player") {
+    if (!sessionId || !playerId || !characterId) return null;
+    return (
+      <div className="app app-player">
+        <header className="app-header">
+          <h1>Overlook — Nightshift</h1>
+          <button className="app-switch" onClick={handleSwitchToConsole}>
+            Keeper Console
+          </button>
+        </header>
+        <PlayerPanel
+          sessionId={sessionId}
+          playerId={playerId}
+          characterId={characterId}
+          characterName={characterId}
+          archetype={characterId}
+          openingScene={openingScene}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="app app-console">
+      <header className="app-header">
+        <h1>Overlook — Nightshift — Keeper Console</h1>
+        <button className="app-switch" onClick={() => setView("player")}>
+          Back to Player
+        </button>
+      </header>
+      <KeeperConsole />
+    </div>
+  );
+}
+
+export default App;

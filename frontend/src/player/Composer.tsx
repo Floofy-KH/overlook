@@ -1,0 +1,42 @@
+import React, { useState } from "react";
+
+interface ComposerProps {
+  onSubmit: (intent: string) => void;
+  disabled?: boolean;
+}
+
+export function Composer({ onSubmit, disabled }: ComposerProps) {
+  const [text, setText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!text.trim() || disabled || submitting) return;
+    setSubmitting(true);
+    onSubmit(text);
+    setText("");
+    setSubmitting(false);
+  };
+
+  return (
+    <form className="composer" onSubmit={handleSubmit}>
+      <h2 className="composer-title">Action</h2>
+      <textarea
+        className="composer-input"
+        placeholder="What does your character do?"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        disabled={disabled || submitting}
+        maxLength={2000}
+      />
+      <button
+        type="submit"
+        className="composer-submit"
+        disabled={!text.trim() || disabled || submitting}
+      >
+        {submitting ? "Resolving…" : "Submit"}
+      </button>
+      {submitting && <span className="composer-hint">Waiting for round resolution…</span>}
+    </form>
+  );
+}

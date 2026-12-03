@@ -1,0 +1,141 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  CharacterId,
+  NarrationClientMessage,
+  ResolveRoundResponse,
+  SessionId,
+} from "@/types";
+import { Feed } from "./Feed";
+import { CharacterSheet } from "./CharacterSheet";
+import { Composer } from "./Composer";
+import type { FeedEntry } from "./types";
+import { rounds } from "@/api";
+
+interface PlayerPanelProps {
+  sessionId: SessionId;
+  playerId: string;
+  characterId: CharacterId;
+  characterName: string;
+  archetype: string;
+  openingScene: string;
+}
+
+export function PlayerPanel({
+  sessionId,
+  playerId,
+  characterId,
+  characterName,
+  archetype,
+  openingScene,
+}: PlayerPanelProps) {
+  const wsRef = useRef<WebSocket | null>(null);
+  const [entries, setEntries] = useState<FeedEntry[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+
+  const entryIdRef = useRef(0);
+
+  const addEntry = useCallback(
+    (type: FeedEntry["type"], text: string, round: number) => {
+      const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setEntries((prev) => [
+        ...prev,
+        { id: `entry-${++entryIdRef.current}`, round, type, text, timestamp: now },
+      ]);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    addEntry("system", openingScene, 0);
+  }, [openingScene, addEntry]);
+
+  useEffect(() => {
+    const wsUrl = `ws://127.0.0.1:8000/ws/sessions/${sessionId}/players/${playerId}`;
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      addEntry("system", "Connected to session feed.", 0);
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data) as NarrationClientMessage;
+        if (msg.type === "narration") {
+          const text = String(msg.prose_summary ?? "");
+          const events = Array.isArray(msg.event_summaries) ? msg.event_summaries : [];
+          const full = events.length ? `${text}\n\nEvents: ${events.join("; ")}` : text;
+          addEntry("narration", full, Number(msg.round_number ?? 0));
+        } else if (msg.type === "ack") {
+          setSubmitting(false);
+          addEntry("system", `Round ${msg.round_number} acknowledged.`, Number(msg.round_number));
+        }
+      } catch {
+        // Ignore malformed messages; they are presentational only.
+      }
+    };
+
+    ws.onclose = () => {
+      addEntry("system", "Disconnected from session feed.", 0);
+      wsRef.current = null;
+    };
+
+    return () => {
+      ws.close();
+    };
+  }, [sessionId, playerId, addEntry]);
+
+  const handleSubmit = async (intent: string) => {
+    setSubmitting(true);
+    try {
+      const res: ResolveRoundResponse = await rounds.resolve(sessionId, 0, {
+        intents: { [playerId]: intent },
+      });
+      addEntry("narration", res.characters[characterId]?.prose_summary ?? intent, res.round_number);
+      if (res.characters[characterId]?.event_summaries) {
+        addEntry(
+          "system",
+          `Events: ${res.characters[characterId].event_summaries.join("; ")}`,
+          res.round_number,
+        );
+      }
+    } catch (err) {
+      addEntry("system", `Error: ${err instanceof Error ? err.message : String(err)}`, 0);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="player-panel">
+      <div className="player-panel-header">
+        <h1>{characterName}</h1>
+        <div className="player-meta">
+          <span>Character: {characterId}</span>
+          <span>Archetype: {archetype}</span>
+        </div>
+      </div>
+
+      <div className="player-panel-grid">
+        <div className="player-panel-feed" style={{ flex: 2 }}>
+          <Feed entries={entries} />
+        </div>
+
+        <div className="player-panel-sheet" style={{ flex: 1 }}>
+          <CharacterSheet
+            name={characterName}
+            archetype={archetype}
+            location="Unknown"
+            sanity={0}
+            rift={0}
+            dread={0}
+          />
+        </div>
+      </div>
+
+      <div className="player-panel-composer">
+        <Composer onSubmit={handleSubmit} disabled={submitting} />
+      </div>
+    </div>
+  );
+}

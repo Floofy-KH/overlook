@@ -1,0 +1,59 @@
+export type SessionId = string;
+export type PlayerId = string;
+export type CharacterId = string;
+
+export interface SessionSummary {
+  session_id: SessionId;
+  name: string;
+  scenario_id: string;
+  max_players: number;
+  is_active: boolean;
+}
+
+export interface JoinResult {
+  session_id: SessionId;
+  player_id: PlayerId;
+  character_id: CharacterId;
+}
+
+export interface OpeningScene {
+  session_id: SessionId;
+  player_id: PlayerId;
+  opening: string;
+}
+
+export interface ResolveRoundRequest {
+  intents: Record<PlayerId, string>;
+}
+
+export interface CharacterNarration {
+  prose_summary: string;
+  event_summaries: string[];
+}
+
+export interface ResolveRoundResponse {
+  session_id: SessionId;
+  round_number: number;
+  success: boolean;
+  events_generated: number;
+  keeper_summary: string;
+  characters: Record<CharacterId, CharacterNarration>;
+  llm_stats: Record<string, unknown>;
+}
+
+export interface WSMessage {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface NarrationClientMessage {
+  type: "narration";
+  round_number: number;
+  prose_summary: string;
+  event_summaries: string[];
+}
+
+export interface ACKMessage {
+  type: "ack";
+  round_number: number;
+}
