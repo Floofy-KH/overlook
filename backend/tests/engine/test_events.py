@@ -41,6 +41,7 @@ from backend.engine.models.events import (
     LockDoorEvent,
     MoveEvent,
     NightAdvanceEvent,
+    PlayerJoinedEvent,
     RevelationEvent,
     RiftEvent,
     RoundStartEvent,
@@ -583,6 +584,23 @@ class TestReplayDeterminism:
             ),
         ]
         return tuple(events), initial_state
+
+    def test_player_join_event_is_applied_and_replayed(self):
+        _, state = self.create_test_events()
+        player_id = new_player_id()
+        character_id = next(iter(state.characters))
+        event = PlayerJoinedEvent(
+            session_id=state.session_id,
+            player_id=player_id,
+            character_id=character_id,
+            round_number=state.round_number,
+        )
+
+        folded = fold_events((event,), state)
+        replayed = fold_events((event,), state)
+
+        assert folded.player_character_map[player_id] == character_id
+        assert folded.model_dump_json() == replayed.model_dump_json()
 
     def test_replay_equality(self):
         """Same events -> identical state (byte-for-byte via JSON)."""

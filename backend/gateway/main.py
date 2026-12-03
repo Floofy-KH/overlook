@@ -24,6 +24,7 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 
 from backend.agents.keeper.llm_keeper import LLMKeeper, LLMKeeperConfig
 from backend.engine.models import CharacterId, PlayerId, SessionId
+from backend.engine.models.events import PlayerJoinedEvent
 from backend.engine.persistence import create_event_store
 from backend.gateway.api import create_app
 from backend.gateway.persistence import create_session_store
@@ -96,15 +97,26 @@ def build_app(
         if state is None:
             raise HTTPException(status_code=404, detail="Session not found")
 
+        existing_player = session_store.get_player(sid, pid)
         character_id = state.player_character_map.get(pid)
+        if character_id is None and existing_player is not None:
+            character_id = existing_player.character_id
+
         if character_id is None:
-            # Auto-assign an unassigned character to this player.
+            # Auto-assign a character not reserved by a scenario mapping or
+            # already assigned to a joined player.
+            joined_players = session_store.get_players(sid)
+            joined_player_ids = {player.player_id for player in joined_players}
             assigned_characters = {
-                p.character_id
-                for p in session_store.get_players(sid)
-                if p.character_id is not None
+                character_id
+                for player_id, character_id in state.player_character_map.items()
+                if player_id in joined_player_ids
+            } | {
+                player.character_id
+                for player in joined_players
+                if player.character_id is not None
             }
-            for cid, sheet in state.characters.items():
+            for cid in state.characters:
                 if cid not in assigned_characters:
                     character_id = cid
                     break
@@ -114,16 +126,15 @@ def build_app(
                     detail="No unassigned characters available in this session",
                 )
 
-            # Persist the new player→character mapping to game state.
-            state = state.model_copy(
-                update={
-                    "player_character_map": {
-                        **state.player_character_map,
-                        pid: character_id,
-                    }
-                },
+            join_event = PlayerJoinedEvent(
+                session_id=sid,
+                player_id=pid,
+                character_id=character_id,
+                # Persist at the next round boundary so replay includes joins
+                # made after a snapshot at the current round.
+                round_number=state.round_number + 1,
             )
-            session_store.save_game_state(state, snapshot=False)
+            session_store.save_events([join_event])
 
         session_store.add_player(
             sid,
@@ -149,10 +160,13 @@ def build_app(
             await websocket.close(code=4004, reason="Session not found")
             return
 
-        character_id = state.player_character_map.get(pid)
-        if character_id is None:
+        # Runtime joins are persisted in the session-player table. The loaded
+        # GameState map only contains scenario-defined player IDs.
+        player_info = session_store.get_player(sid, pid)
+        if player_info is None or player_info.character_id is None or player_info.is_keeper:
             await websocket.close(code=4003, reason="Player not assigned to this session")
             return
+        character_id = player_info.character_id
 
         await websocket.accept()
 

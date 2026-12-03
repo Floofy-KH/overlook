@@ -23,6 +23,7 @@ from backend.engine.models import (
 )
 from backend.engine.models.events import (
     EventType,
+    PlayerJoinedEvent,
     RoundStartEvent,
     SanityEvent,
     SessionStartEvent,
@@ -108,6 +109,22 @@ class TestEventStore:
             player_character_map={player_id: char_id},
             storm=StormTimeline(),
         )
+
+    def test_replay_includes_player_join_after_snapshot(self, event_store, sample_state):
+        event_store.save_snapshot(sample_state.session_id, 0, sample_state)
+        player_id = new_player_id()
+        character_id = next(iter(sample_state.characters))
+        join_event = PlayerJoinedEvent(
+            session_id=sample_state.session_id,
+            player_id=player_id,
+            character_id=character_id,
+            round_number=1,
+        )
+        event_store.save_event(join_event)
+
+        replayed = event_store.replay_session(sample_state.session_id)
+
+        assert replayed.player_character_map[player_id] == character_id
 
     def test_save_and_load_event(self, event_store, sample_state):
         """Test saving and loading a single event."""

@@ -12,6 +12,7 @@ from .models import (
     EventType,
     GameEvent,
     GameState,
+    PlayerJoinedEvent,
     RoundStartEvent,
     SessionId,
     SessionStartEvent,
@@ -87,6 +88,18 @@ def _apply_session_start(state: GameState, event: SessionStartEvent) -> GameStat
 def _apply_round_start(state: GameState, event: RoundStartEvent) -> GameState:
     """Apply round start event."""
     return state.model_copy(update={"round_number": event.round_number})
+
+
+def _apply_player_joined(state: GameState, event: PlayerJoinedEvent) -> GameState:
+    """Apply a player join by adding its player-to-character assignment."""
+    return state.model_copy(
+        update={
+            "player_character_map": {
+                **state.player_character_map,
+                event.player_id: event.character_id,
+            }
+        }
+    )
 
 
 def _apply_move(state: GameState, event: GameEvent) -> GameState:
@@ -410,6 +423,7 @@ def _apply_prop_move(state: GameState, event: GameEvent) -> GameState:
 # Event type -> handler mapping
 _EVENT_HANDLERS = {
     EventType.SESSION_START: _apply_session_start,
+    EventType.PLAYER_JOINED: _apply_player_joined,
     EventType.ROUND_START: _apply_round_start,
     EventType.MOVE: _apply_move,
     EventType.SANITY_CHANGE: _apply_sanity_change,
