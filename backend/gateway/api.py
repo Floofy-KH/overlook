@@ -50,6 +50,17 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
             for s in sessions
         ]
 
+    @app.delete("/sessions/{session_id}")
+    async def delete_session_endpoint(session_id: str) -> dict:
+        """Delete a session and all associated data."""
+        sid = SessionId(session_id)
+        if session_store.get_session(sid) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ok = session_store.delete_session(sid)
+        if not ok:
+            raise HTTPException(status_code=500, detail="Failed to delete session")
+        return {"session_id": session_id, "deleted": True}
+
     @app.get("/sessions/{session_id}/players/{player_id}/opening")
     async def opening_scene(session_id: str, player_id: str) -> dict:
         """Return only this player's scene; production auth must bind player_id."""
