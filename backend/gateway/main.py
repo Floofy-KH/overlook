@@ -98,10 +98,32 @@ def build_app(
 
         character_id = state.player_character_map.get(pid)
         if character_id is None:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Player {player_id} is not assigned a character in this session",
+            # Auto-assign an unassigned character to this player.
+            assigned_characters = {
+                p.character_id
+                for p in session_store.get_players(sid)
+                if p.character_id is not None
+            }
+            for cid, sheet in state.characters.items():
+                if cid not in assigned_characters:
+                    character_id = cid
+                    break
+            if character_id is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="No unassigned characters available in this session",
+                )
+
+            # Persist the new player→character mapping to game state.
+            state = state.model_copy(
+                update={
+                    "player_character_map": {
+                        **state.player_character_map,
+                        pid: character_id,
+                    }
+                },
             )
+            session_store.save_game_state(state, snapshot=False)
 
         session_store.add_player(
             sid,
