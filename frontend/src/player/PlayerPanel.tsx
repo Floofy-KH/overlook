@@ -28,7 +28,22 @@ export function PlayerPanel({
   openingScene,
 }: PlayerPanelProps) {
   const wsRef = useRef<WebSocket | null>(null);
-  const [entries, setEntries] = useState<FeedEntry[]>([]);
+  const [entries, setEntries] = useState<FeedEntry[]>(() =>
+    openingScene
+      ? [
+          {
+            id: "opening-scene",
+            round: 0,
+            type: "narration",
+            text: openingScene,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          },
+        ]
+      : [],
+  );
   const [submitting, setSubmitting] = useState(false);
   const [nextRound, setNextRound] = useState(1);
 
@@ -47,19 +62,11 @@ export function PlayerPanel({
   );
 
   useEffect(() => {
-    addEntry("system", openingScene, 0);
-  }, [openingScene, addEntry]);
-
-  useEffect(() => {
     const wsUrl = websocketUrl(
       `/ws/sessions/${encodeURIComponent(sessionId)}/players/${encodeURIComponent(playerId)}`,
     );
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
-
-    ws.onopen = () => {
-      addEntry("system", "Connected to session feed.", 0);
-    };
 
     ws.onmessage = (event) => {
       try {
@@ -69,15 +76,12 @@ export function PlayerPanel({
           if (narratedRoundsRef.current.has(round)) return;
           narratedRoundsRef.current.add(round);
           const text = String(msg.prose_summary ?? "");
-          const events = Array.isArray(msg.event_summaries) ? msg.event_summaries : [];
-          const full = events.length ? `${text}\n\nEvents: ${events.join("; ")}` : text;
-          addEntry("narration", full, round);
+          addEntry("narration", text, round);
           for (const dialogue of msg.npc_dialogues ?? []) {
             addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, round);
           }
         } else if (msg.type === "ack") {
           setSubmitting(false);
-          addEntry("system", `Round ${msg.round_number} acknowledged.`, Number(msg.round_number));
         }
       } catch {
         // Ignore malformed messages; they are presentational only.
@@ -85,7 +89,6 @@ export function PlayerPanel({
     };
 
     ws.onclose = () => {
-      addEntry("system", "Disconnected from session feed.", 0);
       wsRef.current = null;
     };
 
@@ -109,13 +112,6 @@ export function PlayerPanel({
           addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, res.round_number);
         }
       }
-      if (!narrationAlreadyReceived && res.characters[characterId]?.event_summaries) {
-        addEntry(
-          "system",
-          `Events: ${res.characters[characterId].event_summaries.join("; ")}`,
-          res.round_number,
-        );
-      }
     } catch (err) {
       addEntry("system", `Error: ${err instanceof Error ? err.message : String(err)}`, 0);
     } finally {
@@ -128,17 +124,16 @@ export function PlayerPanel({
       <div className="player-panel-header">
         <h1>{character.name}</h1>
         <div className="player-meta">
-          <span>Character: {character.character_id}</span>
-          <span>Archetype: {character.archetype}</span>
+          <span>{character.archetype}</span>
         </div>
       </div>
 
       <div className="player-panel-grid">
-        <div className="player-panel-feed" style={{ flex: 2 }}>
+        <div className="player-panel-feed">
           <Feed entries={entries} />
         </div>
 
-        <div className="player-panel-sheet" style={{ flex: 1 }}>
+        <div className="player-panel-sheet">
           <CharacterSheet
             name={character.name}
             archetype={character.archetype}

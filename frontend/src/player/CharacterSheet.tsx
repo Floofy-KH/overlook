@@ -10,7 +10,8 @@ interface CharacterSheetProps {
 }
 
 export function CharacterSheet({
-  name,  archetype,
+  name,
+  archetype,
   location,
   sanity,
   rift,

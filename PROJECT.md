@@ -363,6 +363,11 @@ end-to-end. Thin OpenRouter wrapper with cost/token/trace accounting lands here.
 React SPA, websocket streaming, per-player filtered narration. NPC Voices
 with knowledge slices + belief modes. Narrator with entity-scan guard.
 
+**M3v2 — UI/UX refinement (working label).**
+An open-ended, iterative pass to tidy and improve the existing player and
+Keeper experiences. Details and scope will emerge as we work through it;
+this is a small bridge before M4, not a new architectural phase.
+
 **M4 — MLOps pass.**
 Full tracing (JSON-lines → Langfuse migration), replay debugger ("re-run
 failed trace with different model/prompt"), per-scenario eval suites as CI,
