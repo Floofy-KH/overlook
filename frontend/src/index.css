@@ -95,8 +95,15 @@ body {
   overflow-y: auto;
 }
 
-.lobby h2 {
-  margin-top: 0;
+.lobby-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.lobby-heading h2 {
+  margin: 0;
   font-size: 1rem;
   color: #ffffff;
 }

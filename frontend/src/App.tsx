@@ -19,6 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Set<string>>(new Set());
+  const [creating, setCreating] = useState(false);
 
   const [sessionId, setSessionId] = useState<SessionId | null>(null);
   const [playerId, setPlayerId] = useState<PlayerId | null>(null);
@@ -43,6 +44,19 @@ export function App() {
   useEffect(() => {
     loadSessions();
   }, [loadSessions]);
+
+  const handleCreate = useCallback(async () => {
+    setError(null);
+    setCreating(true);
+    try {
+      const created = await sessions.create();
+      setSessionsList((prev) => [created, ...prev]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create session.");
+    } finally {
+      setCreating(false);
+    }
+  }, []);
 
   const handleDelete = useCallback(
     async (sessionId: SessionId) => {
@@ -100,7 +114,12 @@ export function App() {
         {error && <div className="app-error">{error}</div>}
 
         <div className="lobby">
-          <h2>Sessions</h2>
+          <div className="lobby-heading">
+            <h2>Sessions</h2>
+            <button className="session-join" onClick={handleCreate} disabled={creating}>
+              {creating ? "Creating…" : "Create session"}
+            </button>
+          </div>
           {loading && <div className="loading">Loading sessions…</div>}
           {sessionsList.length === 0 && !loading && (
             <div className="lobby-empty">No sessions available.</div>

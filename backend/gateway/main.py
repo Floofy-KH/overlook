@@ -9,9 +9,9 @@ Run:
 
     OVERLOOK_OPENAI_KEY=... .venv/Scripts/python -m backend.gateway.main
 
-or via uvicorn:
+or via Uvicorn's application factory:
 
-    OVERLOOK_OPENAI_KEY=... uvicorn backend.gateway.main:app
+    OVERLOOK_OPENAI_KEY=... uvicorn backend.gateway.main:create_asgi_app --factory
 """
 
 from __future__ import annotations
@@ -20,14 +20,14 @@ import json
 import os
 from pathlib import Path
 
-from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
 from backend.agents.keeper.llm_keeper import LLMKeeper, LLMKeeperConfig
 from backend.engine.models import CharacterId, PlayerId, SessionId
 from backend.engine.models.events import PlayerJoinedEvent
 from backend.engine.persistence import create_event_store
 from backend.gateway.api import create_app
-from backend.gateway.persistence import create_session_store
+from backend.gateway.persistence import SessionStore, create_session_store
 from backend.gateway.publish import WebSocketManager, get_ws_manager
 from backend.scenarios.loader import initialize_state, load_scenario
 
@@ -40,7 +40,7 @@ def build_app(
     db_path: Path | str = DEFAULT_DB_PATH,
     scenario_path: Path | str = DEFAULT_SCENARIO_PATH,
     keeper: LLMKeeper | None = None,
-) -> tuple:
+) -> tuple[FastAPI, SessionStore, LLMKeeper]:
     """Build the FastAPI app with session store, event store, and keeper.
 
     Returns ``(app, session_store, keeper)`` for testing / inspection.
@@ -55,21 +55,10 @@ def build_app(
         snapshot_interval=5,
         wal_mode=True,
     )
-    session_store = create_session_store(
+    session_store: SessionStore = create_session_store(
         db_path=db_path,
         event_store=event_store,
     )
-
-    # Pre-create the session from the scenario so players can join it.
-    sid = session_store.create_session(
-        scenario_id=scenario.scenario_id,
-        name=f"Nightshift — {scenario.scenario_id}",
-        max_players=4,
-    )
-
-    # Initialize game state and persist it so round 1 can load it.
-    initial_state = initialize_state(scenario, SessionId(str(sid.session_id)))
-    session_store.save_game_state(initial_state, snapshot=True)
 
     if keeper is None:
         keeper = LLMKeeper(
@@ -85,8 +74,25 @@ def build_app(
     app.state.session_store = session_store  # type: ignore[attr-defined]
     app.state.event_store = event_store  # type: ignore[attr-defined]
     app.state.scenario = scenario  # type: ignore[attr-defined]
-    app.state.initial_state = initial_state  # type: ignore[attr-defined]
     app.state.ws_manager = get_ws_manager()  # type: ignore[attr-defined]
+
+    @app.post("/sessions")
+    async def create_session() -> dict[str, str | int | bool]:
+        """Create a new session from the configured scenario."""
+        session = session_store.create_session(
+            scenario_id=scenario.scenario_id,
+            name=f"Nightshift — {scenario.scenario_id}",
+            max_players=4,
+        )
+        initial_state = initialize_state(scenario, SessionId(str(session.session_id)))
+        session_store.save_game_state(initial_state, snapshot=True)
+        return {
+            "session_id": str(session.session_id),
+            "name": session.name,
+            "scenario_id": session.scenario_id,
+            "max_players": session.max_players,
+            "is_active": session.is_active,
+        }
 
     @app.post("/sessions/{session_id}/players/{player_id}/join")
     async def join_session(session_id: str, player_id: str):
@@ -189,7 +195,9 @@ def build_app(
     return app, session_store, keeper
 
 
-app, session_store, keeper = build_app()
+def create_asgi_app() -> FastAPI:
+    """Uvicorn factory: build the application only when the server starts."""
+    return build_app()[0]
 
 
 def main() -> None:
@@ -199,7 +207,13 @@ def main() -> None:
     reload = os.getenv("OVERLOOK_RELOAD", "0") == "1"
     import uvicorn
 
-    uvicorn.run("backend.gateway.main:app", host=host, port=port, reload=reload)
+    uvicorn.run(
+        "backend.gateway.main:create_asgi_app",
+        host=host,
+        port=port,
+        reload=reload,
+        factory=True,
+    )
 
 
 if __name__ == "__main__":

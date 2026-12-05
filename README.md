@@ -56,14 +56,15 @@ Open the local URL printed by Vite (typically `http://localhost:5173`). The Vite
 
 ### 5. Play-test
 
-Create or select a session in the lobby, join as a player, and submit an action. The backend requires a valid OpenRouter key to interpret player actions. Stop either server with `Ctrl+C`.
+Create a session from the lobby, or select an existing one, then join as a player and submit an action. The backend starts with no new sessions; each lobby-created session is persisted in `overlook.db` and will remain visible until deleted. The backend requires a valid OpenRouter key to interpret player actions. Stop either server with `Ctrl+C`.
 
 ### Useful checks
 
-Backend tests (from repository root):
+Backend tests and type checking (from repository root):
 
 ```powershell
 uv run pytest backend/tests/
+uv run pyright backend/
 ```
 
 Frontend production build (from `frontend/`):

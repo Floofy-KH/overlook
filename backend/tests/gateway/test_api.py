@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
-from backend.engine.models import CharacterId, PlayerId, SessionId
+from backend.agents.keeper.llm_keeper import LLMKeeper
+from backend.engine.models import CharacterId, GameState, PlayerId, SessionId
 from backend.gateway.api import create_app
-from backend.gateway.persistence import PlayerSessionInfo
+from backend.gateway.main import build_app
+from backend.gateway.persistence import PlayerSessionInfo, SessionMetadata, SessionStore
+from backend.scenarios.models import Scenario
 
 
 class _Store:
@@ -89,6 +94,70 @@ def _client(monkeypatch, round_number: int = 0):
     monkeypatch.setattr(api, "run_round_async", run_round)
     client = TestClient(create_app(store, _Keeper()))
     return client, store, run_round
+
+
+def test_build_app_does_not_create_session_on_startup(tmp_path, monkeypatch):
+    import backend.gateway.main as main
+
+    class _EmptyStore:
+        def __init__(self) -> None:
+            self.created: list[dict[str, str | int]] = []
+            self.saved_states: list[tuple[GameState, bool]] = []
+
+        def create_session(
+            self,
+            *,
+            scenario_id: str,
+            name: str,
+            max_players: int = 4,
+            session_id: SessionId | None = None,
+        ) -> SessionMetadata:
+            self.created.append(
+                {"scenario_id": scenario_id, "name": name, "max_players": max_players}
+            )
+            now = datetime.now(UTC)
+            return SessionMetadata(
+                session_id=SessionId("created-session"),
+                scenario_id=scenario_id,
+                name=name,
+                created_at=now,
+                updated_at=now,
+                is_active=True,
+                current_round=0,
+                current_night=1,
+                max_players=max_players,
+                player_count=0,
+                status="waiting",
+            )
+
+        def save_game_state(self, state: GameState, *, snapshot: bool = True) -> None:
+            self.saved_states.append((state, snapshot))
+
+    store = _EmptyStore()
+    scenario = cast(Scenario, SimpleNamespace(scenario_id="test-scenario"))
+    monkeypatch.setattr(main, "load_scenario", lambda path: scenario)
+    monkeypatch.setattr(main, "create_event_store", lambda **kwargs: object())
+    monkeypatch.setattr(main, "create_session_store", lambda **kwargs: cast(SessionStore, store))
+    monkeypatch.setattr(
+        main,
+        "initialize_state",
+        lambda scenario, session_id: cast(GameState, object()),
+    )
+
+    app, _, _ = build_app(
+        db_path=tmp_path / "test.db",
+        keeper=cast(LLMKeeper, _Keeper()),
+    )
+    assert store.created == []
+    assert store.saved_states == []
+
+    client = TestClient(app)
+    response = client.post("/sessions")
+
+    assert response.status_code == 200
+    assert response.json()["session_id"] == "created-session"
+    assert len(store.created) == 1
+    assert len(store.saved_states) == 1 and store.saved_states[0][1] is True
 
 
 def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
