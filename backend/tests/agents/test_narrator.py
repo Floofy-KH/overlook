@@ -2,8 +2,8 @@
 
 Validates:
 - Narrator converts resolved events into prose for one target character
-- Entity-scan guard rejects prose with entity names not in the projection
-- Bounded retry on entity-scan violation / empty output
+- Narrator preserves generated prose, including capitalized words and names
+- Bounded retry on empty output
 - Concurrent narration doesn't serialize per player
 - No state mutation (proposals only)
 """
@@ -35,7 +35,6 @@ from backend.engine.models.state import CharacterSheet, Location, Room, RoomCond
 def make_narrator_projection(
     target_name: str = "Sarah",
     events: list | None = None,
-    allowed_entities: list[str] | None = None,
     sensory: dict | None = None,
 ) -> NarratorProjection:
     char_id = new_character_id()
@@ -133,61 +132,34 @@ async def test_narrator_narrates_events():
 
 
 @pytest.mark.asyncio
-async def test_entity_scan_rejects_unknown_entity():
-    """Prose mentioning an entity not in allowed_entity_names is rejected and retried."""
-    client = _FakeClient(
-        [
-            "The ghost of Margaret appears in the hallway.",  # "Margaret" not allowed
-            "The lobby hums with quiet tension.",  # clean
-        ]
-    )
-    narrator = Narrator(client=client, config=NarratorConfig(max_retries=3))
-    proj = make_narrator_projection(allowed_entities=["Sarah", "Lobby", "brass desk bell"])
+async def test_narrator_does_not_reject_capitalized_words_or_new_names():
+    prose = "Across the hall, Margaret appears beside the old clock."
+    client = _FakeClient([prose])
+    narrator = Narrator(client=client)
 
-    draft = await narrator.narrate(proj)
+    draft = await narrator.narrate(make_narrator_projection())
 
-    assert "Margaret" not in draft.prose
-    assert narrator.stats["calls"] == 2
-
-
-@pytest.mark.asyncio
-async def test_entity_scan_exhausts_retries():
-    """All responses violate entity scan -> returns a non-publishable draft."""
-    client = _FakeClient(
-        [
-            "Margaret appears.",
-            "Margaret walks in.",
-            "Margaret speaks.",
-        ]
-    )
-    narrator = Narrator(client=client, config=NarratorConfig(max_retries=3))
-    proj = make_narrator_projection(allowed_entities=["Sarah", "Lobby"])
-
-    draft = await narrator.narrate(proj)
-
-    assert not draft.scan_result.clean
-    assert "Margaret" in draft.scan_result.violations
-    assert draft.prose == ""
-    assert draft.raw_response == "Margaret speaks."
-    assert narrator.stats["calls"] == 3
+    assert draft.prose == prose
+    assert draft.attempts == 1
+    assert client.call_count == 1
+    assert narrator.stats["calls"] == 1
 
 
 @pytest.mark.asyncio
 async def test_narrator_logs_attempt_outcomes_without_logging_prose(caplog):
     caplog.set_level(logging.INFO, logger="nightshift.agents.narrator.narrator")
-    client = _FakeClient(["Across the hall, Margaret appears.", "The lobby is quiet."])
+    client = _FakeClient(["Across the hall, Margaret appears."])
     narrator = Narrator(client=client, config=NarratorConfig(max_retries=2))
     trace_id = new_trace_id()
 
     draft = await narrator.narrate(make_narrator_projection(), trace_id=trace_id)
 
-    assert draft.prose == "The lobby is quiet."
+    assert draft.prose == "Across the hall, Margaret appears."
     assert client.last_kwargs["call_type"] == "narrator"
     assert f"trace={trace_id}" in caplog.text
-    assert "outcome=entity_violation" in caplog.text
     assert "outcome=accepted" in caplog.text
     assert "generation-1" in caplog.text
-    assert "generation-2" in caplog.text
+    assert "generation-2" not in caplog.text
     assert "Across the hall, Margaret appears." not in caplog.text
     assert "response_chars=" in caplog.text
     assert "cost_usd=" in caplog.text
@@ -201,21 +173,8 @@ async def test_narrator_retries_null_content_as_empty_output():
     draft = await narrator.narrate(make_narrator_projection())
 
     assert draft.prose == "The lobby is quiet."
-    assert draft.scan_result.clean
     assert draft.attempts == 2
     assert client.call_count == 2
-
-
-def test_entity_scan_ignores_common_sentence_openers():
-    narrator = Narrator(client=_FakeClient(["The lobby is quiet."]))
-    projection = make_narrator_projection()
-
-    scan = narrator.scan_for_entities(
-        "Down the hall. Then out. Beyond the lobby, a draft stirs.", projection
-    )
-
-    assert scan.clean
-    assert scan.violations == []
 
 
 @pytest.mark.asyncio

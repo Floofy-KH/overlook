@@ -1,7 +1,7 @@
 """Prompt builders for Narrator agent consumption.
 
 Converts a NarratorProjection into system + user prompts for the Narrator
-agent, including entity-scan guard context.
+agent.
 """
 
 from __future__ import annotations
@@ -14,8 +14,7 @@ def build_narrator_system_prompt(narrator_projection: NarratorProjection) -> str
 
     The Narrator converts resolved game events into period-accurate 1970s
     cosmic-horror prose. It has no authority over facts — only the events
-    supplied in the projection are narratable. The entity-scan guard checks
-    output for entity names not present in state.
+    supplied in the projection are narratable.
     """
     np = narrator_projection
     target = np.target_character
@@ -39,8 +38,8 @@ def build_narrator_system_prompt(narrator_projection: NarratorProjection) -> str
         "RULES:\n"
         "1. Only narrate events in `events_to_narrate`. Do not invent new events,\n"
         "   characters, objects, or clues.\n"
-        "2. Never mention entity names, locations, or facts not present in the\n"
-        "   supplied projection (the entity-scan guard will reject violations).\n"
+        "2. Do not introduce new characters, objects, clues, or events as facts;\n"
+        "   keep narration grounded in what the supplied projection establishes.\n"
         '3. Write in second person ("you") for the target character.\n'
         "4. Keep it brief — 2-4 sentences per event cluster, slow dread pacing.\n"
         "5. Use period-accurate texture (rotary phones, guest ledgers, polaroids,\n"

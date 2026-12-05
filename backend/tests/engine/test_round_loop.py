@@ -504,7 +504,7 @@ class TestRoundLoop:
         assert session_store.get_event_store().load_latest_snapshot(session_id)[1] == 10
 
     @pytest.mark.asyncio
-    async def test_async_round_does_not_publish_unclean_narrator_draft(
+    async def test_async_round_publishes_narrator_prose_without_scan_metadata(
         self, test_setup, monkeypatch
     ):
         from types import SimpleNamespace
@@ -527,10 +527,7 @@ class TestRoundLoop:
 
             async def narrate(self, projection, trace_id):
                 self.trace_ids.append(trace_id)
-                return SimpleNamespace(
-                    prose="Margaret appears in the room.",
-                    scan_result=SimpleNamespace(clean=False),
-                )
+                return SimpleNamespace(prose="Margaret appears in the room.")
 
         loop = RoundLoop(session_store=session_store)
         loop._narrator = cast(Narrator, _UncleanNarrator())
@@ -544,8 +541,7 @@ class TestRoundLoop:
         assert len(set(_UncleanNarrator.trace_ids)) == 2
         assert set(result.narration.character_narrations) == {char1_id, char2_id}
         for character_narration in result.narration.character_narrations.values():
-            assert character_narration.prose_summary
-            assert "Margaret" not in character_narration.prose_summary
+            assert character_narration.prose_summary == "Margaret appears in the room."
 
     @pytest.mark.asyncio
     async def test_async_round_delivers_npc_reply_only_to_talking_character(

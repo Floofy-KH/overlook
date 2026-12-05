@@ -452,15 +452,9 @@ class RoundLoop:
                     if isinstance(result, BaseException):
                         logger.warning("Narrator failed for %s: %s", char_id, result)
                         continue
-                    scan_result = getattr(result, "scan_result", None)
-                    if (
-                        not isinstance(getattr(result, "prose", None), str)
-                        or not result.prose
-                        or getattr(scan_result, "clean", False) is not True
-                    ):
+                    if not isinstance(getattr(result, "prose", None), str) or not result.prose:
                         logger.warning(
-                            "Narrator returned an invalid or unclean result for character %s "
-                            "(trace=%s)",
+                            "Narrator returned empty or invalid prose for character %s (trace=%s)",
                             char_id,
                             getattr(result, "trace_id", "unknown"),
                         )
