@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { LoadingStatus } from "@/LoadingStatus";
 
 interface ComposerProps {
   onSubmit: (intent: string) => void;
@@ -43,7 +44,11 @@ export function Composer({ onSubmit, disabled }: ComposerProps) {
         {submitting ? "Resolving…" : "Submit"}
       </button>
       <span className="composer-shortcut">Press Enter to submit · Shift+Enter for a new line</span>
-      {submitting && <span className="composer-hint">Waiting for round resolution…</span>}
+      {submitting && (
+        <span className="composer-hint">
+          <LoadingStatus>Waiting for round resolution…</LoadingStatus>
+        </span>
+      )}
     </form>
   );
 }

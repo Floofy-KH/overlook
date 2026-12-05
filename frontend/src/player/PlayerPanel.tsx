@@ -11,6 +11,7 @@ import { CharacterSheet } from "./CharacterSheet";
 import { Composer } from "./Composer";
 import type { FeedEntry } from "./types";
 import { rounds, websocketUrl } from "@/api";
+import { LoadingStatus } from "@/LoadingStatus";
 
 interface PlayerPanelProps {
   sessionId: SessionId;
@@ -124,7 +125,7 @@ export function PlayerPanel({
       <div className="player-panel-header">
         <h1>{character.name}</h1>
         <div className="player-meta">
-          <span>{character.archetype}</span>
+          <span className="archetype-value">{character.archetype}</span>
         </div>
       </div>
 
@@ -146,6 +147,9 @@ export function PlayerPanel({
       </div>
 
       <div className="player-panel-composer">
+        {submitting && (
+          <LoadingStatus className="round-loading">Resolving the round… waiting for the Keeper</LoadingStatus>
+        )}
         <Composer onSubmit={handleSubmit} disabled={submitting} />
       </div>
     </div>

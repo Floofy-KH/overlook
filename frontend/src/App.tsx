@@ -10,6 +10,7 @@ import type {
 } from "@/types";
 import { sessions, players, scenes } from "@/api";
 import { PlayerPanel } from "./player/PlayerPanel";
+import { LoadingStatus } from "./LoadingStatus";
 import { KeeperConsole } from "./console/KeeperConsole";
 
 type View = "lobby" | "player" | "console";
@@ -21,6 +22,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState(false);
+  const [joiningSessionId, setJoiningSessionId] = useState<SessionId | null>(null);
 
   const [sessionId, setSessionId] = useState<SessionId | null>(null);
   const [playerId, setPlayerId] = useState<PlayerId | null>(null);
@@ -90,6 +92,7 @@ export function App() {
   const handleJoin = useCallback(
     async (sessionId: SessionId, playerId: PlayerId) => {
       setError(null);
+      setJoiningSessionId(sessionId);
       try {
         const result: JoinResult = await players.join(sessionId, playerId);
         const opening: OpeningScene = await scenes.opening(sessionId, playerId);
@@ -101,6 +104,8 @@ export function App() {
         setView("player");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to join session.");
+      } finally {
+        setJoiningSessionId(null);
       }
     },
     [],
@@ -124,10 +129,14 @@ export function App() {
           <div className="lobby-heading">
             <h2>Sessions</h2>
             <button className="session-join" onClick={handleCreate} disabled={creating}>
-              {creating ? "Creating…" : "Create session"}
+              {creating ? <LoadingStatus>Creating session…</LoadingStatus> : "Create session"}
             </button>
           </div>
-          {loading && <div className="loading">Loading sessions…</div>}
+          {loading && (
+            <div className="loading">
+              <LoadingStatus>Loading sessions…</LoadingStatus>
+            </div>
+          )}
           {sessionsList.length === 0 && !loading && (
             <div className="lobby-empty">No sessions available.</div>
           )}
@@ -147,13 +156,17 @@ export function App() {
                   const pid = `player-${Math.random().toString(36).slice(2, 8)}`;
                   handleJoin(s.session_id, pid);
                 }}
-                disabled={loading || !s.is_active}
+                disabled={loading || !s.is_active || joiningSessionId !== null}
               >
-                Join
+                {joiningSessionId === s.session_id ? (
+                  <LoadingStatus>Connecting…</LoadingStatus>
+                ) : (
+                  "Join"
+                )}
               </button>
               {deleting.has(s.session_id) ? (
                 <button className="session-delete" disabled>
-                  Deleting…
+                  <LoadingStatus>Deleting…</LoadingStatus>
                 </button>
               ) : (
                 <button
