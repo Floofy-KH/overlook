@@ -6,10 +6,19 @@ import type {
   SessionSummary,
 } from "@/types";
 
-const API_BASE = (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE ?? "/api";
+export const API_BASE = (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE ?? "/api";
+
+export function websocketUrl(path: string): string {
+  const apiUrl = new URL(API_BASE, window.location.href);
+  apiUrl.protocol = apiUrl.protocol === "https:" ? "wss:" : "ws:";
+  apiUrl.pathname = `${apiUrl.pathname.replace(/\/$/, "")}${path}`;
+  apiUrl.search = "";
+  apiUrl.hash = "";
+  return apiUrl.toString();
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(new URL(`${API_BASE.replace(/\/$/, "")}${path}`, window.location.href), {
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
   });

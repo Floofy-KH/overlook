@@ -77,6 +77,7 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
             raise HTTPException(status_code=403, detail="Unknown or unassigned player")
 
         projection = build_projection(state, character_id)
+        character = state.characters[character_id]
         try:
             description = await keeper.describe_scene(projection)
         except Exception:
@@ -85,7 +86,21 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
             description = projection.location.get("room_description", "")
         room_name = projection.location.get("room_name", "Unknown")
         opening = f"You're in the {room_name}. {description}".strip()
-        return {"session_id": str(sid), "player_id": str(pid), "opening": opening}
+        return {
+            "session_id": str(sid),
+            "player_id": str(pid),
+            "opening": opening,
+            "character": {
+                "character_id": str(character_id),
+                "name": character.name,
+                "archetype": character.archetype,
+                "location": room_name,
+                "sanity": character.sanity,
+                "max_sanity": character.max_sanity,
+                "rift": max(character.rift.values(), default=0),
+                "dread": projection.hotel_tension,
+            },
+        }
 
     @app.post("/sessions/{session_id}/rounds/{round_number}/resolve")
     async def resolve_player_round(

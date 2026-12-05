@@ -23,8 +23,20 @@ class _Store:
         self.character_a = CharacterId("character-a")
         self.character_b = CharacterId("character-b")
         self.state.characters = {
-            self.character_a: object(),
-            self.character_b: object(),
+            self.character_a: SimpleNamespace(
+                name="Alice Example",
+                archetype="historian",
+                sanity=72,
+                max_sanity=100,
+                rift={CharacterId("other-a"): 23, CharacterId("other-b"): 61},
+            ),
+            self.character_b: SimpleNamespace(
+                name="Bob Example",
+                archetype="caretaker",
+                sanity=48,
+                max_sanity=100,
+                rift={CharacterId("other-c"): 17},
+            ),
         }
         self.session_id = SessionId("session-1")
         self.players = [
@@ -176,7 +188,8 @@ def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
         api,
         "build_projection",
         lambda state, character_id: SimpleNamespace(
-            location={"room_name": "Lobby", "room_description": "Rotunda."}
+            location={"room_name": "Lobby", "room_description": "Rotunda."},
+            hotel_tension=34,
         ),
     )
 
@@ -185,6 +198,17 @@ def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["opening"] == "You're in the Lobby. A ledger rests on the desk."
+    assert response.json()["character"] == {
+        "character_id": "character-a",
+        "name": "Alice Example",
+        "archetype": "historian",
+        "location": "Lobby",
+        "sanity": 72,
+        "max_sanity": 100,
+        "rift": 61,
+        "dread": 34,
+    }
+    assert "Bob Example" not in response.text
     assert "player-b" not in response.text
     assert unknown.status_code == 403
     keeper.describe_scene.assert_awaited_once()

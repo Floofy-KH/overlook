@@ -201,6 +201,11 @@ class Narrator:
                 "And",
                 "Or",
                 "But",
+                "Then",
+                "Down",
+                "Out",
+                "Somewhere",
+                "Beyond",
             }:
                 continue
             # Check if this phrase (or any word in it) appears in allowed set
@@ -273,7 +278,8 @@ class Narrator:
                     max_tokens=self.config.max_tokens,
                 )
                 self._record_call(result)
-                raw_response = result.content.strip()
+                content = result.content
+                raw_response = content.strip() if isinstance(content, str) else ""
 
                 if not raw_response:
                     raise ValueError("Narrator returned empty prose")
@@ -301,10 +307,11 @@ class Narrator:
                     )
                     if attempt < self.config.max_retries:
                         continue
-                    # Last attempt — return with violations flagged
+                    # Preserve the rejected response for diagnostics, but never
+                    # expose it as publishable narration.
                     return NarrationDraft(
                         target_character_id=target_id,
-                        prose=raw_response,
+                        prose="",
                         scan_result=scan_result,
                         trace_id=trace_id,
                         llm_result=result,

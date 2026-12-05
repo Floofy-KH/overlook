@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
   CharacterId,
+  CharacterProfile,
   JoinResult,
   OpeningScene,
   PlayerId,
@@ -24,6 +25,7 @@ export function App() {
   const [sessionId, setSessionId] = useState<SessionId | null>(null);
   const [playerId, setPlayerId] = useState<PlayerId | null>(null);
   const [characterId, setCharacterId] = useState<CharacterId | null>(null);
+  const [characterProfile, setCharacterProfile] = useState<CharacterProfile | null>(null);
   const [openingScene, setOpeningScene] = useState("");
 
   useEffect(() => {
@@ -90,13 +92,13 @@ export function App() {
       setError(null);
       try {
         const result: JoinResult = await players.join(sessionId, playerId);
+        const opening: OpeningScene = await scenes.opening(sessionId, playerId);
         setSessionId(result.session_id);
         setPlayerId(result.player_id);
         setCharacterId(result.character_id);
-        setView("player");
-
-        const opening: OpeningScene = await scenes.opening(sessionId, playerId);
+        setCharacterProfile(opening.character);
         setOpeningScene(opening.opening);
+        setView("player");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to join session.");
       }
@@ -169,7 +171,7 @@ export function App() {
   }
 
   if (view === "player") {
-    if (!sessionId || !playerId || !characterId) return null;
+    if (!sessionId || !playerId || !characterId || !characterProfile) return null;
     return (
       <div className="app app-player">
         <header className="app-header">
@@ -182,8 +184,7 @@ export function App() {
           sessionId={sessionId}
           playerId={playerId}
           characterId={characterId}
-          characterName={characterId}
-          archetype={characterId}
+          character={characterProfile}
           openingScene={openingScene}
         />
       </div>

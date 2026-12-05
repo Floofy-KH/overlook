@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CharacterId,
+  CharacterProfile,
   NarrationClientMessage,
   ResolveRoundResponse,
   SessionId,
@@ -9,14 +10,13 @@ import { Feed } from "./Feed";
 import { CharacterSheet } from "./CharacterSheet";
 import { Composer } from "./Composer";
 import type { FeedEntry } from "./types";
-import { rounds } from "@/api";
+import { rounds, websocketUrl } from "@/api";
 
 interface PlayerPanelProps {
   sessionId: SessionId;
   playerId: string;
   characterId: CharacterId;
-  characterName: string;
-  archetype: string;
+  character: CharacterProfile;
   openingScene: string;
 }
 
@@ -24,8 +24,7 @@ export function PlayerPanel({
   sessionId,
   playerId,
   characterId,
-  characterName,
-  archetype,
+  character,
   openingScene,
 }: PlayerPanelProps) {
   const wsRef = useRef<WebSocket | null>(null);
@@ -52,7 +51,9 @@ export function PlayerPanel({
   }, [openingScene, addEntry]);
 
   useEffect(() => {
-    const wsUrl = `ws://127.0.0.1:8000/ws/sessions/${sessionId}/players/${playerId}`;
+    const wsUrl = websocketUrl(
+      `/ws/sessions/${encodeURIComponent(sessionId)}/players/${encodeURIComponent(playerId)}`,
+    );
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
@@ -125,10 +126,10 @@ export function PlayerPanel({
   return (
     <div className="player-panel">
       <div className="player-panel-header">
-        <h1>{characterName}</h1>
+        <h1>{character.name}</h1>
         <div className="player-meta">
-          <span>Character: {characterId}</span>
-          <span>Archetype: {archetype}</span>
+          <span>Character: {character.character_id}</span>
+          <span>Archetype: {character.archetype}</span>
         </div>
       </div>
 
@@ -139,12 +140,12 @@ export function PlayerPanel({
 
         <div className="player-panel-sheet" style={{ flex: 1 }}>
           <CharacterSheet
-            name={characterName}
-            archetype={archetype}
-            location="Unknown"
-            sanity={0}
-            rift={0}
-            dread={0}
+            name={character.name}
+            archetype={character.archetype}
+            location={character.location}
+            sanity={character.sanity}
+            rift={character.rift}
+            dread={character.dread}
           />
         </div>
       </div>

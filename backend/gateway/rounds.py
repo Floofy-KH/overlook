@@ -435,7 +435,7 @@ class RoundLoop:
                                 max_events=50,
                             ),
                         ),
-                        str(round_start_event.trace_id),
+                        new_trace_id(),
                     )
                 )
 
@@ -452,8 +452,18 @@ class RoundLoop:
                     if isinstance(result, BaseException):
                         logger.warning("Narrator failed for %s: %s", char_id, result)
                         continue
-                    if not hasattr(result, "prose"):
-                        logger.warning("Narrator returned an invalid result for %s", char_id)
+                    scan_result = getattr(result, "scan_result", None)
+                    if (
+                        not isinstance(getattr(result, "prose", None), str)
+                        or not result.prose
+                        or getattr(scan_result, "clean", False) is not True
+                    ):
+                        logger.warning(
+                            "Narrator returned an invalid or unclean result for character %s "
+                            "(trace=%s)",
+                            char_id,
+                            getattr(result, "trace_id", "unknown"),
+                        )
                         continue
                     narrator_prose[char_id] = result.prose
 

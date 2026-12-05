@@ -16,10 +16,22 @@ export interface JoinResult {
   character_id: CharacterId;
 }
 
+export interface CharacterProfile {
+  character_id: CharacterId;
+  name: string;
+  archetype: string;
+  location: string;
+  sanity: number;
+  max_sanity: number;
+  rift: number;
+  dread: number;
+}
+
 export interface OpeningScene {
   session_id: SessionId;
   player_id: PlayerId;
   opening: string;
+  character: CharacterProfile;
 }
 
 export interface ResolveRoundRequest {

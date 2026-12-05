@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import cast
 
 import pytest
 
@@ -76,7 +77,7 @@ def make_narrator_projection(
 
 
 class _FakeClient(OpenRouterClient):
-    def __init__(self, responses: list[str]):
+    def __init__(self, responses: list[str | None]):
         self._responses = list(responses)
         self.call_count = 0
         self.last_messages: list[dict] = []
@@ -87,12 +88,12 @@ class _FakeClient(OpenRouterClient):
         self.call_count += 1
         self.last_messages = args[0] if args else []
         return LLMCallResult(
-            content=content,
+            content=cast(str, content),
             model="test",
             trace_id="t",
             prompt_tokens=5,
-            completion_tokens=len(content.split()),
-            total_tokens=5 + len(content.split()),
+            completion_tokens=len(content.split()) if isinstance(content, str) else 0,
+            total_tokens=5 + (len(content.split()) if isinstance(content, str) else 0),
             cost_usd=0.001,
             latency_ms=10.0,
             finish_reason="stop",
@@ -143,7 +144,7 @@ async def test_entity_scan_rejects_unknown_entity():
 
 @pytest.mark.asyncio
 async def test_entity_scan_exhausts_retries():
-    """All responses violate entity scan -> raises."""
+    """All responses violate entity scan -> returns a non-publishable draft."""
     client = _FakeClient(
         [
             "Margaret appears.",
@@ -158,7 +159,34 @@ async def test_entity_scan_exhausts_retries():
 
     assert not draft.scan_result.clean
     assert "Margaret" in draft.scan_result.violations
+    assert draft.prose == ""
+    assert draft.raw_response == "Margaret speaks."
     assert narrator.stats["calls"] == 3
+
+
+@pytest.mark.asyncio
+async def test_narrator_retries_null_content_as_empty_output():
+    client = _FakeClient([None, "The lobby is quiet."])
+    narrator = Narrator(client=client, config=NarratorConfig(max_retries=2))
+
+    draft = await narrator.narrate(make_narrator_projection())
+
+    assert draft.prose == "The lobby is quiet."
+    assert draft.scan_result.clean
+    assert draft.attempts == 2
+    assert client.call_count == 2
+
+
+def test_entity_scan_ignores_common_sentence_openers():
+    narrator = Narrator(client=_FakeClient(["The lobby is quiet."]))
+    projection = make_narrator_projection()
+
+    scan = narrator.scan_for_entities(
+        "Down the hall. Then out. Beyond the lobby, a draft stirs.", projection
+    )
+
+    assert scan.clean
+    assert scan.violations == []
 
 
 @pytest.mark.asyncio

@@ -504,6 +504,50 @@ class TestRoundLoop:
         assert session_store.get_event_store().load_latest_snapshot(session_id)[1] == 10
 
     @pytest.mark.asyncio
+    async def test_async_round_does_not_publish_unclean_narrator_draft(
+        self, test_setup, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import backend.gateway.rounds as rounds_module
+        from backend.agents.narrator import Narrator
+        from backend.gateway.intent_collector import IntentCollector
+
+        session_store, session_id, char1_id, char2_id, _, _ = test_setup
+
+        async def collect_no_intents(self, **kwargs):
+            return {}
+
+        monkeypatch.setattr(IntentCollector, "collect_intents_async", collect_no_intents)
+        published = []
+        monkeypatch.setattr(rounds_module, "publish_narration", published.append)
+
+        class _UncleanNarrator:
+            trace_ids = []
+
+            async def narrate(self, projection, trace_id):
+                self.trace_ids.append(trace_id)
+                return SimpleNamespace(
+                    prose="Margaret appears in the room.",
+                    scan_result=SimpleNamespace(clean=False),
+                )
+
+        loop = RoundLoop(session_store=session_store)
+        loop._narrator = cast(Narrator, _UncleanNarrator())
+
+        result = await loop.run_round_async(session_id, {})
+
+        assert result.success
+        assert result.narration is not None
+        assert published == [result.narration]
+        assert len(_UncleanNarrator.trace_ids) == 2
+        assert len(set(_UncleanNarrator.trace_ids)) == 2
+        assert set(result.narration.character_narrations) == {char1_id, char2_id}
+        for character_narration in result.narration.character_narrations.values():
+            assert character_narration.prose_summary
+            assert "Margaret" not in character_narration.prose_summary
+
+    @pytest.mark.asyncio
     async def test_async_round_delivers_npc_reply_only_to_talking_character(
         self, test_setup, monkeypatch
     ):
