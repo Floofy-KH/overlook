@@ -148,8 +148,18 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
                 str(character_id): {
                     "prose_summary": narration.prose_summary,
                     "event_summaries": narration.event_summaries,
+                    "npc_dialogues": [
+                        {
+                            "npc_id": dialogue.npc_id,
+                            "npc_name": dialogue.npc_name,
+                            "text": dialogue.text,
+                            "belief_mode": dialogue.belief_mode,
+                        }
+                        for dialogue in narration.npc_dialogues
+                    ],
                 }
                 for character_id, narration in result.narration.character_narrations.items()
+                if character_id in character_intents
             },
             "llm_stats": keeper.stats,
         }

@@ -16,8 +16,17 @@ from ..agents.keeper.scripted import ScriptedKeeper
 from ..agents.narrator import Narrator
 from ..agents.voices import NPCVoices
 from ..engine.events import fold_events
-from ..engine.models import GameEvent, GameState, SessionId
-from ..engine.models.npc import NPC
+from ..engine.models import (
+    BeliefMode,
+    CharacterId,
+    GameEvent,
+    GameState,
+    KnowledgeSliceId,
+    NPCId,
+    SessionId,
+)
+from ..engine.models.events import TalkEvent
+from ..engine.models.npc import NPC, NPCRole
 from ..engine.models.projections import (
     ProjectionContext,
     ProjectionType,
@@ -27,7 +36,7 @@ from ..engine.models.projections import (
 from ..engine.persistence import EventStore
 from ..gateway.persistence import SessionStore
 from .intent_collector import collect_intents
-from .narration import NarrationPayload, narrate_events
+from .narration import NarrationPayload, NPCDialogue, narrate_events
 from .publish import publish_narration, publish_to_keeper, publish_to_narrator
 from .resolution import (
     apply_hotel_actions,
@@ -326,47 +335,82 @@ class RoundLoop:
             all_events.extend(round_end_events)
             state = fold_events(tuple(round_end_events), state)
 
-            # 7. NPC VOICES — each NPC speaks from its knowledge slice + belief mode.
-            #    Called concurrently (hard rule #5). Returns dialogue proposals.
-            npc_dialogues = {}
-            if state.npcs:
-                npc_projections_list = []
-                for npc_id in state.npcs:
-                    npc = state.npcs[npc_id]
-                    if isinstance(npc, NPC):
-                        npc_projections_list.append(npc)
-                if npc_projections_list:
-                    voice_results = await asyncio.gather(
-                        *(
-                            self._voices.respond(
-                                build_npc_projection(
-                                    state,
-                                    npc,
-                                    ProjectionContext(
-                                        projection_type=ProjectionType.NPC,
-                                        recipient_id=npc.npc_id,
-                                        session_id=state.session_id,
-                                        round_number=round_number,
-                                        include_private_thoughts=False,
-                                        include_hidden_truth=False,
-                                        max_events=10,
-                                    ),
-                                ),
-                                player_said="",
-                                trace_id=str(round_start_event.trace_id),
-                            )
-                            for npc in npc_projections_list
-                        ),
-                        return_exceptions=True,
+            # 7. NPC VOICES — answer validated player conversations with NPCs.
+            #    Projections and LLM calls are concurrent; proposals are delivered
+            #    only to the player character who addressed that NPC.
+            voice_requests: list[tuple[NPC, CharacterId, str]] = []
+            npc_by_character: dict[CharacterId, NPC] = {}
+            for npc_id, npc_sheet in state.npcs.items():
+                custom_data = npc_sheet.custom_data
+                try:
+                    npc = NPC(
+                        npc_id=NPCId(str(custom_data["npc_id"])),
+                        character_id=npc_sheet.character_id,
+                        name=npc_sheet.name,
+                        role=NPCRole(str(custom_data["role"]).lower()),
+                        description="",
+                        knowledge_slice_id=KnowledgeSliceId(str(custom_data["knowledge_slice"])),
+                        belief_mode=BeliefMode(str(custom_data["belief_mode"]).lower()),
+                        motivation=str(custom_data.get("motivation", "")),
+                        fear=str(custom_data.get("fear", "")),
                     )
-                    for npc, result in zip(npc_projections_list, voice_results, strict=True):
-                        if isinstance(result, BaseException):
-                            logger.warning("NPC voices failed for %s: %s", npc.npc_id, result)
-                            continue
-                        if not hasattr(result, "npc_id") or not hasattr(result, "dialogue"):
-                            logger.warning("NPC voices returned an invalid result")
-                            continue
-                        npc_dialogues[result.npc_id] = result.dialogue
+                except (KeyError, TypeError, ValueError):
+                    logger.warning("Skipping NPC with invalid voice metadata: %s", npc_id)
+                    continue
+                npc_by_character[npc.character_id] = npc
+
+            for event in intent_events:
+                if not isinstance(event, TalkEvent) or not event.success:
+                    continue
+                speaker_id = event.actor_id
+                if speaker_id is None or speaker_id not in state.characters:
+                    continue
+                npc = npc_by_character.get(event.target_id)
+                if npc is not None:
+                    voice_requests.append((npc, speaker_id, event.topic))
+
+            voice_results: list[object] = []
+            if voice_requests:
+                voice_results = await asyncio.gather(
+                    *(
+                        self._voices.respond(
+                            build_npc_projection(
+                                state,
+                                npc,
+                                ProjectionContext(
+                                    projection_type=ProjectionType.NPC,
+                                    recipient_id=str(npc.npc_id),
+                                    session_id=state.session_id,
+                                    round_number=round_number,
+                                    include_private_thoughts=False,
+                                    include_hidden_truth=False,
+                                    max_events=10,
+                                ),
+                            ),
+                            player_said=player_said,
+                            trace_id=str(round_start_event.trace_id),
+                        )
+                        for npc, _, player_said in voice_requests
+                    ),
+                    return_exceptions=True,
+                )
+            dialogue_by_character: dict[CharacterId, list[NPCDialogue]] = {}
+            for (npc, speaker_id, _), result in zip(voice_requests, voice_results, strict=True):
+                if isinstance(result, BaseException):
+                    logger.warning("NPC voices failed for %s: %s", npc.npc_id, result)
+                    continue
+                dialogue = getattr(result, "dialogue", None)
+                if dialogue is None:
+                    logger.warning("NPC voices returned an invalid result for %s", npc.npc_id)
+                    continue
+                dialogue_by_character.setdefault(speaker_id, []).append(
+                    NPCDialogue(
+                        npc_id=str(dialogue.npc_id),
+                        npc_name=dialogue.npc_name,
+                        text=dialogue.text,
+                        belief_mode=dialogue.belief_mode,
+                    )
+                )
 
             # 8. NARRATOR — per-player prose from resolved events, entity-scanned.
             #    Called concurrently per player character.
@@ -416,6 +460,28 @@ class RoundLoop:
             # 9. NARRATE EVENTS (deterministic summaries, optionally enriched by
             # the Keeper using only sanitized before/after character projections).
             narration = narrate_events(all_events, state, round_number)
+            if dialogue_by_character:
+                character_narrations = dict(narration.character_narrations)
+                for character_id, dialogues in dialogue_by_character.items():
+                    character_narration = character_narrations.get(character_id)
+                    if character_narration is None:
+                        continue
+                    character_narrations[character_id] = type(character_narration)(
+                        character_id=character_narration.character_id,
+                        prose_summary=character_narration.prose_summary,
+                        event_summaries=character_narration.event_summaries,
+                        projection=character_narration.projection,
+                        npc_dialogues=dialogues,
+                    )
+                narration = type(narration)(
+                    session_id=narration.session_id,
+                    round_number=narration.round_number,
+                    timestamp=narration.timestamp,
+                    events=narration.events,
+                    character_narrations=character_narrations,
+                    keeper_summary=narration.keeper_summary,
+                    narrator_notes=narration.narrator_notes,
+                )
             if isinstance(self._keeper, LLMKeeper):
                 from ..engine.projections import build_projection
 
@@ -450,6 +516,7 @@ class RoundLoop:
                         prose_summary=prose,
                         event_summaries=character_narration.event_summaries,
                         projection=character_narration.projection,
+                        npc_dialogues=character_narration.npc_dialogues,
                     )
                 narration = type(narration)(
                     session_id=narration.session_id,
@@ -471,6 +538,7 @@ class RoundLoop:
                         prose_summary=prose,
                         event_summaries=char_narration.event_summaries,
                         projection=char_narration.projection,
+                        npc_dialogues=char_narration.npc_dialogues,
                     )
                 narration = type(narration)(
                     session_id=narration.session_id,

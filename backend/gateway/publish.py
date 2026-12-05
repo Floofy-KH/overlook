@@ -163,12 +163,21 @@ def serialize_narration_for_client(narration: NarrationPayload, character_id: Ch
         return json.dumps({"error": f"No narration for character {character_id}"})
 
     payload = {
-        "type": "round_narration",
+        "type": "narration",
         "session_id": str(narration.session_id),
         "round_number": narration.round_number,
         "timestamp": narration.timestamp,
         "prose_summary": char_narration.prose_summary,
         "event_summaries": char_narration.event_summaries,
+        "npc_dialogues": [
+            {
+                "npc_id": dialogue.npc_id,
+                "npc_name": dialogue.npc_name,
+                "text": dialogue.text,
+                "belief_mode": dialogue.belief_mode,
+            }
+            for dialogue in char_narration.npc_dialogues
+        ],
         "projection": char_narration.projection,
     }
 

@@ -86,7 +86,9 @@ def _client(monkeypatch, round_number: int = 0):
                 keeper_summary="Two actions resolved.",
                 character_narrations={
                     store.character_a: SimpleNamespace(
-                        prose_summary="Alice looks around.", event_summaries=["examined"]
+                        prose_summary="Alice looks around.",
+                        event_summaries=["examined"],
+                        npc_dialogues=[],
                     )
                 },
             ),
@@ -201,6 +203,7 @@ def test_resolve_requires_all_assigned_player_intents_and_forwards_characters(mo
     assert response.json()["characters"][str(store.character_a)]["prose_summary"] == (
         "Alice looks around."
     )
+    assert response.json()["characters"][str(store.character_a)]["npc_dialogues"] == []
     assert run_round.await_args.kwargs["player_intents"] == {
         store.character_a: "I examine the ledger",
         store.character_b: "I wait",

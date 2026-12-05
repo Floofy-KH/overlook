@@ -46,6 +46,16 @@ from ..engine.models.projections import (
 
 
 @dataclass(frozen=True, slots=True)
+class NPCDialogue:
+    """Structured dialogue proposed by an NPC Voices agent."""
+
+    npc_id: str
+    npc_name: str
+    text: str
+    belief_mode: str
+
+
+@dataclass(frozen=True, slots=True)
 class CharacterNarration:
     """Narration for a specific character."""
 
@@ -53,6 +63,7 @@ class CharacterNarration:
     prose_summary: str  # Human-readable summary of what happened to them
     event_summaries: list[str]  # Structured event summaries
     projection: dict  # The character's projection (serialized)
+    npc_dialogues: list[NPCDialogue] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)

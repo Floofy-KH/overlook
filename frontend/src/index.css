@@ -250,6 +250,11 @@ body {
   border-left: 3px solid #3b82f6;
 }
 
+.feed-entry.npc {
+  border-left: 3px solid #a855f7;
+  font-style: italic;
+}
+
 .feed-entry.system {
   border-left: 3px solid #8a8a94;
 }

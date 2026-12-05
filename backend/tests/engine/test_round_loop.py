@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -15,6 +16,7 @@ from backend.engine.models import (
     Hazard,
     Location,
     LoreFactId,
+    NPCId,
     Prop,
     PropType,
     Room,
@@ -500,6 +502,111 @@ class TestRoundLoop:
         for _ in range(9):
             assert RoundLoop(session_store=session_store).run_round(session_id).success
         assert session_store.get_event_store().load_latest_snapshot(session_id)[1] == 10
+
+    @pytest.mark.asyncio
+    async def test_async_round_delivers_npc_reply_only_to_talking_character(
+        self, test_setup, monkeypatch
+    ):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from backend.agents.keeper.llm_keeper import LLMKeeper
+        from backend.engine.models import ActionDraft
+        from backend.engine.models.actions import ActionType
+        from backend.gateway.intent_collector import IntentCollector
+        from backend.gateway.narration import NPCDialogue
+
+        session_store, session_id, char1_id, char2_id, _, _ = test_setup
+        state = session_store.load_game_state(session_id)
+        npc_character_id = CharacterId("npc-cook-character")
+        npc_sheet = CharacterSheet(
+            character_id=npc_character_id,
+            player_id=None,
+            name="Mrs. Halloway",
+            archetype="staff",
+            location=state.characters[char1_id].location,
+            sanity=100,
+            stress=0,
+            rift={},
+            knowledge=KnowledgeSet(),
+            inventory=[],
+            journal_entries=[],
+            custom_data={
+                "npc_id": "npc-cook",
+                "role": "STAFF",
+                "belief_mode": "FOLKLORIC",
+                "knowledge_slice": "slice_cook",
+                "knowledge_slice_name": "Cook's Knowledge",
+                "knowledge_slice_description": "Knows the old hotel stories.",
+                "motivation": "Keep the hotel running.",
+                "fear": "The cold.",
+            },
+        )
+        state = state.model_copy(update={"npcs": {NPCId("npc-cook"): npc_sheet}})
+        session_store.save_game_state(state)
+
+        async def collect_intents(self, **kwargs):
+            return {
+                char1_id: ActionDraft(
+                    action_type=ActionType.TALK,
+                    actor_id=char1_id,
+                    target_id=npc_character_id,
+                    elaboration="What happened in the boiler room?",
+                )
+            }
+
+        monkeypatch.setattr(IntentCollector, "collect_intents_async", collect_intents)
+
+        class _Voices:
+            async def respond(self, projection, player_said, trace_id):
+                assert projection.npc_id == NPCId("npc-cook")
+                assert player_said == "What happened in the boiler room?"
+                return SimpleNamespace(
+                    dialogue=SimpleNamespace(
+                        npc_id=NPCId("npc-cook"),
+                        npc_name="Mrs. Halloway",
+                        text="The pipes remember every winter.",
+                        belief_mode="folkloric",
+                    )
+                )
+
+        class _Narrator:
+            async def narrate(self, projection, trace_id):
+                return SimpleNamespace(prose="The room settles into silence.")
+
+        keeper = LLMKeeper()
+        keeper.describe_outcome = AsyncMock(return_value="You speak with the cook.")
+        from backend.agents.narrator import Narrator
+        from backend.agents.voices import NPCVoices
+
+        loop = RoundLoop(session_store=session_store, keeper=keeper)
+        loop._voices = cast(NPCVoices, _Voices())
+        loop._narrator = cast(Narrator, _Narrator())
+        result = await loop.run_round_async(
+            session_id, {char1_id: "Ask the cook about the boiler."}
+        )
+
+        assert result.success
+        assert result.narration is not None
+        assert result.narration.character_narrations[char1_id].npc_dialogues == [
+            NPCDialogue(
+                npc_id="npc-cook",
+                npc_name="Mrs. Halloway",
+                text="The pipes remember every winter.",
+                belief_mode="folkloric",
+            )
+        ]
+        assert result.narration.character_narrations[char2_id].npc_dialogues == []
+
+        import json
+
+        from backend.gateway.publish import serialize_narration_for_client
+
+        message = json.loads(serialize_narration_for_client(result.narration, char1_id))
+        other_message = json.loads(serialize_narration_for_client(result.narration, char2_id))
+        assert message["type"] == "narration"
+        assert message["npc_dialogues"][0]["text"] == "The pipes remember every winter."
+        assert other_message["npc_dialogues"] == []
 
     def test_run_round_updates_session_metadata(self, test_setup):
         session_store, session_id, char1_id, char2_id, _, _ = test_setup

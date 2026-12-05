@@ -26,9 +26,17 @@ export interface ResolveRoundRequest {
   intents: Record<PlayerId, string>;
 }
 
+export interface NPCDialogue {
+  npc_id: string;
+  npc_name: string;
+  text: string;
+  belief_mode: string;
+}
+
 export interface CharacterNarration {
   prose_summary: string;
   event_summaries: string[];
+  npc_dialogues: NPCDialogue[];
 }
 
 export interface ResolveRoundResponse {
@@ -37,7 +45,7 @@ export interface ResolveRoundResponse {
   success: boolean;
   events_generated: number;
   keeper_summary: string;
-  characters: Record<CharacterId, CharacterNarration>;
+  characters: Partial<Record<CharacterId, CharacterNarration>>;
   llm_stats: Record<string, unknown>;
 }
 
@@ -46,12 +54,15 @@ export interface WSMessage {
   [key: string]: unknown;
 }
 
-export interface NarrationClientMessage {
-  type: "narration";
-  round_number: number;
-  prose_summary: string;
-  event_summaries: string[];
-}
+export type NarrationClientMessage =
+  | {
+      type: "narration";
+      round_number: number;
+      prose_summary: string;
+      event_summaries: string[];
+      npc_dialogues: NPCDialogue[];
+    }
+  | ACKMessage;
 
 export interface ACKMessage {
   type: "ack";

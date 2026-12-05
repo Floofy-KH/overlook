@@ -34,6 +34,7 @@ export function PlayerPanel({
   const [nextRound, setNextRound] = useState(1);
 
   const entryIdRef = useRef(0);
+  const narratedRoundsRef = useRef(new Set<number>());
 
   const addEntry = useCallback(
     (type: FeedEntry["type"], text: string, round: number) => {
@@ -63,10 +64,16 @@ export function PlayerPanel({
       try {
         const msg = JSON.parse(event.data) as NarrationClientMessage;
         if (msg.type === "narration") {
+          const round = Number(msg.round_number ?? 0);
+          if (narratedRoundsRef.current.has(round)) return;
+          narratedRoundsRef.current.add(round);
           const text = String(msg.prose_summary ?? "");
           const events = Array.isArray(msg.event_summaries) ? msg.event_summaries : [];
           const full = events.length ? `${text}\n\nEvents: ${events.join("; ")}` : text;
-          addEntry("narration", full, Number(msg.round_number ?? 0));
+          addEntry("narration", full, round);
+          for (const dialogue of msg.npc_dialogues ?? []) {
+            addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, round);
+          }
         } else if (msg.type === "ack") {
           setSubmitting(false);
           addEntry("system", `Round ${msg.round_number} acknowledged.`, Number(msg.round_number));
@@ -93,8 +100,15 @@ export function PlayerPanel({
         intents: { [playerId]: intent },
       });
       setNextRound(res.round_number + 1);
-      addEntry("narration", res.characters[characterId]?.prose_summary ?? intent, res.round_number);
-      if (res.characters[characterId]?.event_summaries) {
+      const narrationAlreadyReceived = narratedRoundsRef.current.has(res.round_number);
+      if (!narrationAlreadyReceived) {
+        narratedRoundsRef.current.add(res.round_number);
+        addEntry("narration", res.characters[characterId]?.prose_summary ?? intent, res.round_number);
+        for (const dialogue of res.characters[characterId]?.npc_dialogues ?? []) {
+          addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, res.round_number);
+        }
+      }
+      if (!narrationAlreadyReceived && res.characters[characterId]?.event_summaries) {
         addEntry(
           "system",
           `Events: ${res.characters[characterId].event_summaries.join("; ")}`,
