@@ -269,6 +269,7 @@ class Narrator:
         scan_result: EntityScanResult | None = None
 
         for attempt in range(1, self.config.max_retries + 1):
+            result = None
             try:
                 result = await self.client.chat_completion(
                     messages=messages,
@@ -276,6 +277,7 @@ class Narrator:
                     model=self.config.model,
                     temperature=self.config.temperature,
                     max_tokens=self.config.max_tokens,
+                    call_type="narrator",
                 )
                 self._record_call(result)
                 content = result.content
@@ -289,10 +291,22 @@ class Narrator:
                 if not scan_result.clean:
                     violation_list = ", ".join(scan_result.violations)
                     logger.warning(
-                        "narrator_entity_violation trace=%s attempt=%d violations=%s",
+                        "narrator_attempt_outcome trace=%s target=%s attempt=%d/%d "
+                        "outcome=entity_violation violations=%s model=%s prompt_tokens=%d "
+                        "completion_tokens=%d cost_usd=%.8f finish_reason=%s "
+                        "response_id=%s response_chars=%d",
                         trace_id,
+                        target_id,
                         attempt,
+                        self.config.max_retries,
                         violation_list,
+                        result.model,
+                        result.prompt_tokens,
+                        result.completion_tokens,
+                        result.cost_usd,
+                        result.finish_reason,
+                        result.raw_response.get("id"),
+                        len(raw_response),
                     )
                     messages.append(
                         {
@@ -319,11 +333,21 @@ class Narrator:
                         attempts=attempt,
                     )
 
-                logger.debug(
-                    "narrator_narration trace=%s target=%s attempt=%d clean=True",
+                logger.info(
+                    "narrator_attempt_outcome trace=%s target=%s attempt=%d/%d "
+                    "outcome=accepted model=%s prompt_tokens=%d completion_tokens=%d "
+                    "cost_usd=%.8f finish_reason=%s response_id=%s response_chars=%d",
                     trace_id,
                     target_id,
                     attempt,
+                    self.config.max_retries,
+                    result.model,
+                    result.prompt_tokens,
+                    result.completion_tokens,
+                    result.cost_usd,
+                    result.finish_reason,
+                    result.raw_response.get("id"),
+                    len(raw_response),
                 )
 
                 return NarrationDraft(
@@ -338,11 +362,30 @@ class Narrator:
 
             except Exception as exc:  # noqa: BLE001 — bounded retry on any LLM failure
                 last_error = exc
+                outcome = (
+                    "empty"
+                    if isinstance(exc, ValueError) and str(exc) == "Narrator returned empty prose"
+                    else "provider_or_processing_error"
+                )
                 logger.warning(
-                    "narrator_attempt_failed trace=%s attempt=%d error=%s",
+                    "narrator_attempt_outcome trace=%s target=%s attempt=%d/%d "
+                    "outcome=%s error=%s model=%s prompt_tokens=%d completion_tokens=%d "
+                    "cost_usd=%.8f finish_reason=%s response_id=%s refusal=%s",
                     trace_id,
+                    target_id,
                     attempt,
+                    self.config.max_retries,
+                    outcome,
                     exc,
+                    result.model if result else None,
+                    result.prompt_tokens if result else 0,
+                    result.completion_tokens if result else 0,
+                    result.cost_usd if result else 0.0,
+                    result.finish_reason if result else None,
+                    result.raw_response.get("id") if result else None,
+                    OpenRouterClient._response_has_refusal(result.raw_response)
+                    if result
+                    else False,
                 )
                 if attempt < self.config.max_retries:
                     messages.append(

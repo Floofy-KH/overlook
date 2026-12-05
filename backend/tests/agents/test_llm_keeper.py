@@ -122,6 +122,7 @@ class _FakeClient(OpenRouterClient):
         temperature: float = 0.7,
         max_tokens: int | None = None,
         response_format: dict[str, Any] | None = None,
+        call_type: str = "llm",
     ) -> LLMCallResult:
         response = (
             self.responses[self.call_count]

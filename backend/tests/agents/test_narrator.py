@@ -11,6 +11,7 @@ Validates:
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import cast
 
@@ -81,12 +82,14 @@ class _FakeClient(OpenRouterClient):
         self._responses = list(responses)
         self.call_count = 0
         self.last_messages: list[dict] = []
+        self.last_kwargs: dict = {}
 
     async def chat_completion(self, *args, **kwargs) -> LLMCallResult:
         idx = min(self.call_count, len(self._responses) - 1)
         content = self._responses[idx]
         self.call_count += 1
         self.last_messages = args[0] if args else []
+        self.last_kwargs = kwargs
         return LLMCallResult(
             content=cast(str, content),
             model="test",
@@ -98,6 +101,11 @@ class _FakeClient(OpenRouterClient):
             latency_ms=10.0,
             finish_reason="stop",
             attempts=1,
+            raw_response={
+                "id": f"generation-{self.call_count}",
+                "model": "test",
+                "choices": [{"message": {"content": content}}],
+            },
         )
 
     async def close(self):
@@ -162,6 +170,27 @@ async def test_entity_scan_exhausts_retries():
     assert draft.prose == ""
     assert draft.raw_response == "Margaret speaks."
     assert narrator.stats["calls"] == 3
+
+
+@pytest.mark.asyncio
+async def test_narrator_logs_attempt_outcomes_without_logging_prose(caplog):
+    caplog.set_level(logging.INFO, logger="nightshift.agents.narrator.narrator")
+    client = _FakeClient(["Across the hall, Margaret appears.", "The lobby is quiet."])
+    narrator = Narrator(client=client, config=NarratorConfig(max_retries=2))
+    trace_id = new_trace_id()
+
+    draft = await narrator.narrate(make_narrator_projection(), trace_id=trace_id)
+
+    assert draft.prose == "The lobby is quiet."
+    assert client.last_kwargs["call_type"] == "narrator"
+    assert f"trace={trace_id}" in caplog.text
+    assert "outcome=entity_violation" in caplog.text
+    assert "outcome=accepted" in caplog.text
+    assert "generation-1" in caplog.text
+    assert "generation-2" in caplog.text
+    assert "Across the hall, Margaret appears." not in caplog.text
+    assert "response_chars=" in caplog.text
+    assert "cost_usd=" in caplog.text
 
 
 @pytest.mark.asyncio

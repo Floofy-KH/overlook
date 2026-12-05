@@ -105,12 +105,22 @@ class OpenRouterClient:
         prompt: str | list[dict],
         result: LLMCallResult,
         error: str | None = None,
+        call_type: str = "llm",
     ) -> None:
         """Append a JSON-lines log entry for observability."""
         entry = {
             "ts": time.time(),
             "trace_id": trace_id,
+            "call_type": call_type,
             "model": model,
+            "request_message_count": len(prompt) if isinstance(prompt, list) else 1,
+            "request_chars": sum(
+                len(str(message.get("content", "")))
+                for message in prompt
+                if isinstance(message, dict)
+            )
+            if isinstance(prompt, list)
+            else len(str(prompt)),
             "prompt_tokens": result.prompt_tokens,
             "completion_tokens": result.completion_tokens,
             "total_tokens": result.total_tokens,
@@ -120,8 +130,57 @@ class OpenRouterClient:
             "finish_reason": result.finish_reason,
             "truncated": result.is_truncated,
             "error": error,
+            "response_id": result.raw_response.get("id"),
+            "provider_model": result.raw_response.get("model"),
+            "response_content_type": self._response_content_type(result.raw_response),
+            "response_content_chars": self._response_content_chars(result.raw_response),
+            "response_refusal": self._response_has_refusal(result.raw_response),
+            "response_tool_calls": self._response_has_tool_calls(result.raw_response),
+            "response_usage_details": self._response_usage_details(result.raw_response),
         }
         logger.info(json.dumps(entry))
+
+    @staticmethod
+    def _response_message(response: dict[str, Any]) -> dict[str, Any]:
+        choices = response.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return {}
+        message = choices[0].get("message")
+        return message if isinstance(message, dict) else {}
+
+    @classmethod
+    def _response_content_type(cls, response: dict[str, Any]) -> str:
+        content = cls._response_message(response).get("content")
+        return type(content).__name__ if content is not None else "null"
+
+    @classmethod
+    def _response_content_chars(cls, response: dict[str, Any]) -> int:
+        content = cls._response_message(response).get("content")
+        return len(content) if isinstance(content, str) else 0
+
+    @classmethod
+    def _response_has_refusal(cls, response: dict[str, Any]) -> bool:
+        return bool(cls._response_message(response).get("refusal"))
+
+    @classmethod
+    def _response_has_tool_calls(cls, response: dict[str, Any]) -> bool:
+        return bool(cls._response_message(response).get("tool_calls"))
+
+    @staticmethod
+    def _response_usage_details(response: dict[str, Any]) -> dict[str, Any]:
+        usage = response.get("usage")
+        if not isinstance(usage, dict):
+            return {}
+        details = {
+            key: usage[key]
+            for key in (
+                "prompt_tokens_details",
+                "completion_tokens_details",
+                "cost_details",
+            )
+            if key in usage and isinstance(usage[key], dict)
+        }
+        return details
 
     def _estimate_cost(self, model: str, prompt_tokens: int, completion_tokens: int) -> float:
         """Estimate cost in USD. OpenRouter pricing varies by model; this is a
@@ -167,6 +226,7 @@ class OpenRouterClient:
         temperature: float = 0.7,
         max_tokens: int | None = None,
         response_format: dict[str, Any] | None = None,
+        call_type: str = "llm",
     ) -> LLMCallResult:
         """
         Send a chat completion request to OpenRouter.
@@ -197,6 +257,17 @@ class OpenRouterClient:
                 if response.status_code in (429, 500, 502, 503, 504):
                     last_error = f"HTTP {response.status_code}: {response.text[:200]}"
                     if attempt < self.config.max_retries:
+                        logger.warning(
+                            "llm_provider_retry trace=%s call_type=%s model=%s "
+                            "attempt=%d/%d status=%d delay_seconds=%.1f",
+                            trace_id,
+                            call_type,
+                            model,
+                            attempt,
+                            self.config.max_retries,
+                            response.status_code,
+                            delay,
+                        )
                         await _async_sleep(delay)
                         delay = min(delay * 2, self.config.max_delay_seconds)
                         continue
@@ -229,7 +300,7 @@ class OpenRouterClient:
                 self._total_tokens += result.total_tokens
                 self._total_cost_usd += result.cost_usd
 
-                self._log_call(trace_id, model, messages, result)
+                self._log_call(trace_id, model, messages, result, call_type=call_type)
                 return result
 
             except httpx.HTTPStatusError as e:
@@ -241,6 +312,17 @@ class OpenRouterClient:
                     503,
                     504,
                 ):
+                    logger.warning(
+                        "llm_provider_retry trace=%s call_type=%s model=%s "
+                        "attempt=%d/%d status=%d delay_seconds=%.1f",
+                        trace_id,
+                        call_type,
+                        model,
+                        attempt,
+                        self.config.max_retries,
+                        e.response.status_code,
+                        delay,
+                    )
                     await _async_sleep(delay)
                     delay = min(delay * 2, self.config.max_delay_seconds)
                     continue
@@ -248,6 +330,17 @@ class OpenRouterClient:
             except (httpx.TransportError, httpx.TimeoutException) as e:
                 last_error = f"Transport error: {str(e)[:200]}"
                 if attempt < self.config.max_retries:
+                    logger.warning(
+                        "llm_provider_retry trace=%s call_type=%s model=%s "
+                        "attempt=%d/%d error=%s delay_seconds=%.1f",
+                        trace_id,
+                        call_type,
+                        model,
+                        attempt,
+                        self.config.max_retries,
+                        type(e).__name__,
+                        delay,
+                    )
                     await _async_sleep(delay)
                     delay = min(delay * 2, self.config.max_delay_seconds)
                     continue
