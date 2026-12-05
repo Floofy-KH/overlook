@@ -26,6 +26,12 @@ export function Composer({ onSubmit, disabled }: ComposerProps) {
         placeholder="What does your character do?"
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
         disabled={disabled || submitting}
         maxLength={2000}
       />
@@ -36,6 +42,7 @@ export function Composer({ onSubmit, disabled }: ComposerProps) {
       >
         {submitting ? "Resolving…" : "Submit"}
       </button>
+      <span className="composer-shortcut">Press Enter to submit · Shift+Enter for a new line</span>
       {submitting && <span className="composer-hint">Waiting for round resolution…</span>}
     </form>
   );

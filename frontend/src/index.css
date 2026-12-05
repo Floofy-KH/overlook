@@ -46,6 +46,7 @@ body {
 
 .app-switch,
 .session-join,
+.session-delete,
 .console-submit,
 .composer-submit {
   background: #3b82f6;
@@ -67,6 +68,7 @@ body {
 
 .app-switch:disabled,
 .session-join:disabled,
+.session-delete:disabled,
 .console-submit:disabled,
 .composer-submit:disabled {
   background: #4b4b55;
@@ -121,6 +123,23 @@ body {
 
 .session-info {
   flex: 1;
+  min-width: 0;
+}
+
+.session-delete {
+  margin-left: 0.5rem;
+  background: #7f1d1d;
+  color: #ffffff;
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.session-delete:hover {
+  background: #991b1b;
 }
 
 .session-name {
@@ -176,7 +195,8 @@ body {
 }
 
 .player-panel-grid {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
   flex: 1;
   gap: 1rem;
   min-height: 0;
@@ -186,12 +206,29 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 .player-panel-sheet {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.player-panel-sheet .character-sheet {
+  flex-shrink: 0;
+}
+
+@media (max-width: 700px) {
+  .player-panel-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .player-panel-sheet {
+    overflow-y: auto;
+  }
 }
 
 .player-panel-composer {
@@ -322,6 +359,10 @@ body {
   color: #c0c0c0;
 }
 
+.sheet-field .archetype-value {
+  text-transform: capitalize;
+}
+
 .composer {
   display: flex;
   flex-direction: column;
@@ -364,6 +405,11 @@ body {
 .composer-hint {
   font-size: 0.75rem;
   color: #3b82f6;
+}
+
+.composer-shortcut {
+  font-size: 0.75rem;
+  color: #8a8a94;
 }
 
 .keeper-console {

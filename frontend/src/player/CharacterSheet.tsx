@@ -23,7 +23,7 @@ export function CharacterSheet({
       <div className="sheet-grid">
         <div className="sheet-field">
           <label>Archetype</label>
-          <span>{archetype}</span>
+          <span className="archetype-value">{archetype}</span>
         </div>
         <div className="sheet-field">
           <label>Location</label>
