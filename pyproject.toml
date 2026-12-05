@@ -24,6 +24,7 @@ dev = [
     "pytest-cov>=5.0.0",
     "ruff>=0.7.0",
     "mypy>=1.13.0",
+    "pyright>=1.1.0",
 ]
 
 [tool.uv]
@@ -33,6 +34,7 @@ dev-dependencies = [
     "pytest-cov>=5.0.0",
     "ruff>=0.7.0",
     "mypy>=1.13.0",
+    "pyright>=1.1.0",
 ]
 
 [tool.ruff]
