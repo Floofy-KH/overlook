@@ -29,7 +29,7 @@ from .state import PropType
 class EngineError(Exception):
     """Base class for engine errors."""
 
-    def __init__(self, message: str, code: str, details: dict = None):
+    def __init__(self, message: str, code: str, details: dict[str, Any] | None = None):
         super().__init__(message)
         self.message = message
         self.code = code
@@ -48,7 +48,7 @@ class ValidationError(EngineError):
 class PreconditionError(EngineError):
     """Action precondition not met."""
 
-    def __init__(self, message: str, precondition: str, context: dict = None):
+    def __init__(self, message: str, precondition: str, context: dict[str, Any] | None = None):
         super().__init__(
             message, "PRECONDITION_FAILED", {"precondition": precondition, "context": context or {}}
         )
@@ -109,9 +109,9 @@ class ActionType(StrEnum):
 class ActionDraft(BaseModel):
     """Draft action proposed by an agent (LLM). Not yet validated."""
 
-    action_type: ActionType
+    action_type: Any
     actor_id: CharacterId  # Who is acting
-    target_id: str | None = None  # Room, Prop, Character, NPC, etc.
+    target_id: Any = None  # Room, Prop, Character, NPC, etc.
     elaboration: str = ""  # Free-text description
     parameters: dict[str, Any] = Field(default_factory=dict)  # Action-specific params
 
@@ -126,9 +126,9 @@ class ActionDraft(BaseModel):
 class ValidatedAction(BaseModel):
     """Validated action ready for application. Immutable."""
 
-    action_type: ActionType
+    action_type: Any
     actor_id: CharacterId
-    target_id: str | None = None
+    target_id: Any = None
     elaboration: str = ""
     parameters: dict[str, Any] = Field(default_factory=dict)
     validation_notes: list[str] = Field(default_factory=list)  # Warnings, info
@@ -146,7 +146,7 @@ class MoveActionDraft(ActionDraft):
     """Move to adjacent room."""
 
     action_type: Literal[ActionType.MOVE] = ActionType.MOVE
-    target_id: RoomId  # Destination room
+    target_id: RoomId = Field()  # Destination room = ...
     parameters: dict[str, Any] = Field(default_factory=dict)  # May include "via_zone"
 
 
@@ -154,7 +154,7 @@ class ExamineActionDraft(ActionDraft):
     """Examine a prop or room."""
 
     action_type: Literal[ActionType.EXAMINE] = ActionType.EXAMINE
-    target_id: PropId | RoomId
+    target_id: PropId | RoomId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # May include "focus"
 
 
@@ -162,7 +162,7 @@ class ReadJournalActionDraft(ActionDraft):
     """Read a journal entry."""
 
     action_type: Literal[ActionType.READ_JOURNAL] = ActionType.READ_JOURNAL
-    target_id: str  # Journal entry ID
+    target_id: str = Field()  # Journal entry ID = ...
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -170,7 +170,7 @@ class TalkActionDraft(ActionDraft):
     """Talk to character in same room."""
 
     action_type: Literal[ActionType.TALK] = ActionType.TALK
-    target_id: CharacterId  # Target character
+    target_id: CharacterId = Field()  # Target character = ...
     parameters: dict[str, Any] = Field(default_factory=dict)  # May include "topic", "lore_fact_ids"
 
 
@@ -186,7 +186,7 @@ class PhoneActionDraft(ActionDraft):
     """Use phone to contact character."""
 
     action_type: Literal[ActionType.PHONE] = ActionType.PHONE
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # "message"
 
 
@@ -194,7 +194,7 @@ class IntercomActionDraft(ActionDraft):
     """Use intercom in a zone."""
 
     action_type: Literal[ActionType.INTERCOM] = ActionType.INTERCOM
-    target_id: ZoneId
+    target_id: ZoneId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # "message"
 
 
@@ -202,7 +202,7 @@ class ShareActionDraft(ActionDraft):
     """Share knowledge with another character."""
 
     action_type: Literal[ActionType.SHARE] = ActionType.SHARE
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # "lore_fact_ids", "insist"
 
 
@@ -210,7 +210,7 @@ class UseActionDraft(ActionDraft):
     """Use a prop."""
 
     action_type: Literal[ActionType.USE] = ActionType.USE
-    target_id: PropId
+    target_id: PropId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # "method", "target"
 
 
@@ -224,7 +224,7 @@ class WhisperActionDraft(ActionDraft):
 
     action_type: Literal[ActionType.WHISPER] = ActionType.WHISPER
     actor_id: CharacterId  # Hotel uses a special ID or None
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     parameters: dict[str, Any] = Field(
         default_factory=dict
     )  # "content", "is_true", "related_lore_fact"
@@ -235,7 +235,7 @@ class ShowThingActionDraft(ActionDraft):
 
     action_type: Literal[ActionType.SHOW_THING] = ActionType.SHOW_THING
     actor_id: CharacterId
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     parameters: dict[str, Any] = Field(
         default_factory=dict
     )  # "description", "is_real", "sanity_impact"
@@ -246,7 +246,7 @@ class LockDoorActionDraft(ActionDraft):
 
     action_type: Literal[ActionType.LOCK_DOOR] = ActionType.LOCK_DOOR
     actor_id: CharacterId
-    target_id: RoomId
+    target_id: RoomId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # "locked", "door_description"
 
 
@@ -255,7 +255,7 @@ class CorruptEchoActionDraft(ActionDraft):
 
     action_type: Literal[ActionType.CORRUPT_ECHO] = ActionType.CORRUPT_ECHO
     actor_id: CharacterId
-    target_id: NPCId
+    target_id: NPCId = Field()
     parameters: dict[str, Any] = Field(default_factory=dict)  # "new_mode", "trigger"
 
 
@@ -289,7 +289,7 @@ AnyActionDraft = PlayerActionDraft | HotelActionDraft
 
 class ValidatedMoveAction(ValidatedAction):
     action_type: Literal[ActionType.MOVE] = ActionType.MOVE
-    target_id: RoomId
+    target_id: RoomId = Field()
     from_room: RoomId
     via_zone: ZoneId | None = None
     path_valid: bool = True
@@ -297,14 +297,14 @@ class ValidatedMoveAction(ValidatedAction):
 
 class ValidatedExamineAction(ValidatedAction):
     action_type: Literal[ActionType.EXAMINE] = ActionType.EXAMINE
-    target_id: PropId | RoomId
+    target_id: PropId | RoomId = Field()
     accessible: bool = True
     lore_facts_revealed: list[LoreFactId] = Field(default_factory=list)
 
 
 class ValidatedReadJournalAction(ValidatedAction):
     action_type: Literal[ActionType.READ_JOURNAL] = ActionType.READ_JOURNAL
-    target_id: str
+    target_id: str = Field()
     entry_exists: bool = True
     author_id: CharacterId
     knowledge_gained: list[LoreFactId] = Field(default_factory=list)
@@ -313,7 +313,7 @@ class ValidatedReadJournalAction(ValidatedAction):
 
 class ValidatedTalkAction(ValidatedAction):
     action_type: Literal[ActionType.TALK] = ActionType.TALK
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     same_room: bool = True
     knowledge_shared: list[LoreFactId] = Field(default_factory=list)
 
@@ -327,7 +327,7 @@ class ValidatedShoutAction(ValidatedAction):
 
 class ValidatedPhoneAction(ValidatedAction):
     action_type: Literal[ActionType.PHONE] = ActionType.PHONE
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     message: str
     line_cut: bool = False
     system_functional: bool = True
@@ -335,7 +335,7 @@ class ValidatedPhoneAction(ValidatedAction):
 
 class ValidatedIntercomAction(ValidatedAction):
     action_type: Literal[ActionType.INTERCOM] = ActionType.INTERCOM
-    target_id: ZoneId
+    target_id: ZoneId = Field()
     message: str
     heard_by: list[CharacterId] = Field(default_factory=list)
     system_degraded: bool = False
@@ -343,14 +343,14 @@ class ValidatedIntercomAction(ValidatedAction):
 
 class ValidatedShareAction(ValidatedAction):
     action_type: Literal[ActionType.SHARE] = ActionType.SHARE
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     lore_fact_ids: list[LoreFactId] = Field(default_factory=list)
     target_believes: bool = True
 
 
 class ValidatedUseAction(ValidatedAction):
     action_type: Literal[ActionType.USE] = ActionType.USE
-    target_id: PropId
+    target_id: PropId = Field()
     prop_type: PropType
     effect: str = ""
     consumes_use: bool = False
@@ -359,7 +359,7 @@ class ValidatedUseAction(ValidatedAction):
 # Hotel validated actions
 class ValidatedWhisperAction(ValidatedAction):
     action_type: Literal[ActionType.WHISPER] = ActionType.WHISPER
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     content: str
     is_true: bool
     related_lore_fact: LoreFactId | None = None
@@ -368,7 +368,7 @@ class ValidatedWhisperAction(ValidatedAction):
 
 class ValidatedShowThingAction(ValidatedAction):
     action_type: Literal[ActionType.SHOW_THING] = ActionType.SHOW_THING
-    target_id: CharacterId
+    target_id: CharacterId = Field()
     description: str
     is_real: bool
     sanity_impact: int = 0
@@ -377,7 +377,7 @@ class ValidatedShowThingAction(ValidatedAction):
 
 class ValidatedLockDoorAction(ValidatedAction):
     action_type: Literal[ActionType.LOCK_DOOR] = ActionType.LOCK_DOOR
-    target_id: RoomId
+    target_id: RoomId = Field()
     locked: bool
     door_description: str = ""
     activity_points_spent: int = 1
@@ -385,7 +385,7 @@ class ValidatedLockDoorAction(ValidatedAction):
 
 class ValidatedCorruptEchoAction(ValidatedAction):
     action_type: Literal[ActionType.CORRUPT_ECHO] = ActionType.CORRUPT_ECHO
-    target_id: NPCId
+    target_id: NPCId = Field()
     old_mode: str
     new_mode: str
     trigger: str

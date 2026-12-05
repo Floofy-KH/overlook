@@ -280,7 +280,7 @@ commitment, break the succession, sever the lake connection).
 | Frontend         | TypeScript + React + Vite SPA         | Websockets; types generated from OpenAPI |
 | Package mgmt     | uv                                    | |
 | Testing          | pytest                                | Engine must be trivially testable |
-| Lint/format      | Ruff                                  | |
+| Lint/format      | Ruff (backend), ESLint (frontend)    | TypeScript checked by `tsc` in frontend build |
 | Deployment       | single uvicorn process + static files | No containers until wanted |
 
 Frontend panels per player: scene feed (their filtered stream), character
@@ -332,9 +332,11 @@ Key interfaces (signatures to refine in M1):
 def validate(action: ActionDraft, state: GameState) -> ValidatedAction | list[EngineError]: ...
 def apply(action: ValidatedAction, state: GameState) -> list[Event]: ...
 
+
 # agent protocol
 class Agent:
     async def propose(self, projection: Projection) -> Proposal: ...
+
 
 # proposal contract
 Proposal = KeeperActionProposals | NarrationDraft | DialogueLine  # strict schemas

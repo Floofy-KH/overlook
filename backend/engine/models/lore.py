@@ -90,7 +90,7 @@ class RevelationCondition(BaseModel):
 
     model_config = {"frozen": True}
 
-    def evaluate(self, state: Any, character_id: str = None) -> bool:
+    def evaluate(self, state: Any, character_id: str | None = None) -> bool:
         """Evaluate condition against game state. To be implemented in rules engine."""
         # This is a placeholder - actual evaluation happens in rules/revelation.py
         raise NotImplementedError("Evaluation happens in rules engine")
@@ -180,7 +180,7 @@ class RevelationDAG(BaseModel):
     edges: dict[LoreFactId, set[LoreFactId]] = Field(
         default_factory=dict
     )  # fact_id -> set of prerequisite fact_ids
-    tier_crossing_costs: dict[str, TierCrossingCost] = Field(
+    tier_crossing_costs: dict[Any, TierCrossingCost] = Field(
         default_factory=dict
     )  # "from_tier,to_tier" -> cost
 

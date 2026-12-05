@@ -18,12 +18,15 @@ from backend.engine.events import (
     replay_from_log,
 )
 from backend.engine.models import (
+    GameEvent,
     Hazard,
+    JournalId,
     Location,
     LoreFactId,
     LoreTier,
     PropType,
     RoomCondition,
+    RoomId,
     WorldTruth,
     new_character_id,
     new_player_id,
@@ -50,6 +53,7 @@ from backend.engine.models.events import (
     SessionStartEvent,
     StormAdvanceEvent,
     TierCrossingEvent,
+    WhisperEvent,
 )
 from backend.engine.models.lore import LoreFact, RevelationDAG, TierCrossingCost
 from backend.engine.models.state import (
@@ -280,7 +284,7 @@ def create_complex_test_state() -> GameState:
     )
 
 
-def create_comprehensive_event_sequence(state: GameState) -> tuple:
+def create_comprehensive_event_sequence(state: GameState) -> tuple[GameEvent, ...]:
     """Create a comprehensive sequence of events for replay testing."""
     session_id = state.session_id
     char1_id = list(state.characters.keys())[0]
@@ -290,7 +294,7 @@ def create_comprehensive_event_sequence(state: GameState) -> tuple:
     room3_id = list(state.rooms.keys())[2]
     trace_id = new_trace_id()
 
-    events = [
+    events: list[GameEvent] = [
         # Session start
         SessionStartEvent(
             session_id=session_id,
@@ -361,7 +365,7 @@ def create_comprehensive_event_sequence(state: GameState) -> tuple:
 
     # Hotel whispers to char2
     events.append(
-        HotelActionEvent(
+        WhisperEvent(
             session_id=session_id,
             trace_id=trace_id,
             round_number=1,
@@ -370,6 +374,7 @@ def create_comprehensive_event_sequence(state: GameState) -> tuple:
             remaining_activity_points=4,
             target_id=char2_id,
             content="The basement holds secrets",
+            is_true=True,
         )
     )
 
@@ -493,7 +498,7 @@ def create_comprehensive_event_sequence(state: GameState) -> tuple:
             author_id=char2_id,
             trace_id=trace_id,
             round_number=3,
-            entry_id="journal_1",
+            entry_id=JournalId("journal_1"),
             content="Arthur went into the basement alone. I heard whispers.",
             location=room2_id,
             is_private=True,
@@ -507,7 +512,7 @@ def create_comprehensive_event_sequence(state: GameState) -> tuple:
             reader_id=char1_id,
             trace_id=trace_id,
             round_number=3,
-            entry_id="journal_1",
+            entry_id=JournalId("journal_1"),
             author_id=char2_id,
             knowledge_gained=[],
             false_beliefs_gained=["Beatrice suspects me"],
@@ -661,7 +666,7 @@ class TestReplayWithSnapshots:
         full_replay_state = fold_events(events, state)
 
         # Save all events to store
-        store.save_events(events)
+        store.save_events(list(events))
 
         # Create snapshot at round 2 (after round 2 events)
         # Find the state after round 2 events
@@ -695,7 +700,7 @@ class TestReplayWithSnapshots:
         events = create_comprehensive_event_sequence(state)
         session_id = state.session_id
 
-        store.save_events(events)
+        store.save_events(list(events))
 
         # Save snapshots at different rounds
         for round_num in [1, 2, 3]:
@@ -733,7 +738,7 @@ class TestReplayWithSnapshots:
         events = create_comprehensive_event_sequence(state)
         session_id = state.session_id
 
-        store.save_events(events)
+        store.save_events(list(events))
 
         replay_state = store.replay_session(session_id)
         full_state = fold_events(events, state)
@@ -1124,7 +1129,7 @@ class TestReplayWithStateMutations:
                 author_id=char1_id,
                 trace_id=trace_id,
                 round_number=1,
-                entry_id="journal_1",
+                entry_id=JournalId("journal_1"),
                 content="Test entry",
                 location=room_id,
                 is_private=True,
@@ -1134,7 +1139,7 @@ class TestReplayWithStateMutations:
                 reader_id=char2_id,
                 trace_id=trace_id,
                 round_number=1,
-                entry_id="journal_1",
+                entry_id=JournalId("journal_1"),
                 author_id=char1_id,
                 knowledge_gained=[LoreFactId("lore_test")],
                 false_beliefs_gained=["Test belief"],
@@ -1147,7 +1152,7 @@ class TestReplayWithStateMutations:
         # Entry exists
         assert "journal_1" in result.all_journal_entries
         # Char2 discovered it
-        assert char2_id in result.all_journal_entries["journal_1"].discovered_by
+        assert char2_id in result.all_journal_entries[JournalId("journal_1")].discovered_by
         # Char2 gained knowledge
         assert LoreFactId("lore_test") in result.characters[char2_id].knowledge.known_lore_facts
         # Char2 gained false belief
@@ -1207,7 +1212,7 @@ class TestReplayEdgeCases:
                 actor_id=char_id,
                 trace_id=trace_id,
                 round_number=1,
-                from_room=char_id,  # Not a room, but testing unknown room
+                from_room=RoomId(str(char_id)),  # Deliberately unknown room ID
                 to_room=fake_room_id,
                 action_type="move",
                 target_id=str(fake_room_id),

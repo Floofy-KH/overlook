@@ -17,6 +17,7 @@ from .models import (
     new_trace_id,
 )
 from .models.actions import (
+    AnyValidatedAction,
     ValidatedCorruptEchoAction,
     ValidatedExamineAction,
     ValidatedIntercomAction,
@@ -53,6 +54,8 @@ from .models.events import (
     WhisperEvent,
     create_event,
 )
+from .models.ids import JournalId
+from .models.npc import BeliefMode
 from .rules.clocks import tick_clocks
 from .rules.hotel_economy import (
     apply_player_action_hotel_gain,
@@ -67,7 +70,7 @@ from .rules.sanity_rift import (
 
 
 def apply_action(
-    validated_action: ValidatedAction,
+    validated_action: AnyValidatedAction,
     state: GameState,
 ) -> list[GameEvent]:
     """
@@ -319,7 +322,7 @@ def _apply_examine(
         elaboration=action.elaboration,
     )
 
-    events = [examine_event]
+    events: list[GameEvent] = [examine_event]
 
     # Knowledge gained events for each revealed fact
     for fact_id in lore_facts:
@@ -344,7 +347,7 @@ def _apply_read_journal(
     round_number: int,
 ) -> list[GameEvent]:
     """Apply read journal action."""
-    entry_id = action.target_id
+    entry_id = JournalId(action.target_id)
     knowledge_gained = action.knowledge_gained
     false_beliefs_gained = action.false_beliefs_gained
 
@@ -367,7 +370,7 @@ def _apply_read_journal(
         elaboration=action.elaboration,
     )
 
-    events = [read_event]
+    events: list[GameEvent] = [read_event]
 
     # Knowledge gained events
     for fact_id in knowledge_gained:
@@ -420,7 +423,7 @@ def _apply_talk(
         elaboration=action.elaboration,
     )
 
-    events = [talk_event]
+    events: list[GameEvent] = [talk_event]
 
     # Knowledge shared events
     for fact_id in knowledge_shared:
@@ -520,7 +523,7 @@ def _apply_phone(
         elaboration=action.elaboration,
     )
 
-    events = [phone_event]
+    events: list[GameEvent] = [phone_event]
 
     # If line not cut, add communication event
     if not action.line_cut:
@@ -562,7 +565,7 @@ def _apply_intercom(
         elaboration=action.elaboration,
     )
 
-    events = [intercom_event]
+    events: list[GameEvent] = [intercom_event]
 
     # Communication event
     comm_event = create_event(
@@ -603,7 +606,7 @@ def _apply_share(
         elaboration=action.elaboration,
     )
 
-    events = [share_event]
+    events: list[GameEvent] = [share_event]
 
     if action.target_believes:
         # Knowledge shared events
@@ -652,8 +655,11 @@ def _apply_share(
         events.extend(rift_result.events)
 
         # False belief in target
+        target_character = state.get_character(target_id)
+        if target_character is None:
+            return events
         fb_event = inject_false_belief(
-            state.get_character(target_id),
+            target_character,
             f"{actor.name} is lying to me",
             "disbelief",
             state,
@@ -686,7 +692,7 @@ def _apply_use(
         elaboration=action.elaboration,
     )
 
-    events = [use_event]
+    events: list[GameEvent] = [use_event]
 
     # Consumable mutations are applied by fold_events from the generated event.
     # Handle specific prop effects
@@ -877,8 +883,8 @@ def _apply_corrupt_echo(
         activity_points_spent=action.activity_points_spent,
         remaining_activity_points=spend_result.remaining_points,
         npc_id=action.target_id,
-        old_mode=action.old_mode,
-        new_mode=action.new_mode,
+        old_mode=BeliefMode(action.old_mode),
+        new_mode=BeliefMode(action.new_mode),
         trigger=action.trigger,
     )
     events.append(corrupt_event)

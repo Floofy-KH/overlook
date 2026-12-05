@@ -8,13 +8,8 @@ from __future__ import annotations
 
 from ..engine.apply import apply_action
 from ..engine.events import fold_events
-from ..engine.models import (
-    ActionDraft,
-    ActionType,
-    CharacterId,
-    GameState,
-    ValidatedAction,
-)
+from ..engine.models import ActionDraft, ActionType, CharacterId, GameState, ValidatedAction
+from ..engine.models.actions import AnyValidatedAction
 from ..engine.validators import validate_action
 
 # Action priority for simultaneous resolution
@@ -78,6 +73,8 @@ def resolve_intents(
             continue
 
         try:
+            if not isinstance(result, AnyValidatedAction):
+                continue
             events = apply_action(result, working_state)
         except Exception as exc:
             error_event = _create_application_error_event(working_state, result, str(exc))

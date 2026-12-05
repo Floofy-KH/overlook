@@ -19,6 +19,8 @@ def build_narrator_system_prompt(narrator_projection: NarratorProjection) -> str
     """
     np = narrator_projection
     target = np.target_character
+    if target is None:
+        raise ValueError("Narrator projection is missing its target character")
 
     period = ", ".join(np.period_details[:6]) if np.period_details else "1970s hotel"
 
@@ -39,7 +41,7 @@ def build_narrator_system_prompt(narrator_projection: NarratorProjection) -> str
         "   characters, objects, or clues.\n"
         "2. Never mention entity names, locations, or facts not present in the\n"
         "   supplied projection (the entity-scan guard will reject violations).\n"
-        "3. Write in second person (\"you\") for the target character.\n"
+        '3. Write in second person ("you") for the target character.\n'
         "4. Keep it brief — 2-4 sentences per event cluster, slow dread pacing.\n"
         "5. Use period-accurate texture (rotary phones, guest ledgers, polaroids,\n"
         "   reel-to-reel tape, brass keys, wool blankets).\n"
@@ -51,6 +53,8 @@ def build_narrator_system_prompt(narrator_projection: NarratorProjection) -> str
 def build_narrator_user_prompt(narrator_projection: NarratorProjection) -> str:
     """Build the user prompt for the Narrator agent with events to narrate."""
     np = narrator_projection
+    if np.target_character is None:
+        raise ValueError("Narrator projection is missing its target character")
 
     lines: list[str] = []
     lines.append(f"Narrate the following events for {np.target_character.name}:")

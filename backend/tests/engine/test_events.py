@@ -14,7 +14,9 @@ from backend.engine.events import (
 )
 from backend.engine.models import (
     CharacterId,
+    JournalId,
     Location,
+    LoreFactId,
     LoreTier,
     PlayerId,
     RoomCondition,
@@ -286,7 +288,7 @@ class TestFoldEvents:
     def test_fold_knowledge_gained(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        lore_fact_id = "lore_fact_1"
+        lore_fact_id = LoreFactId("lore_fact_1")
 
         event = KnowledgeGainedEvent(
             session_id=state.session_id,
@@ -411,7 +413,7 @@ class TestFoldEvents:
     def test_fold_journal_write(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        entry_id = "journal_1"
+        entry_id = JournalId("journal_1")
         room_id = list(state.rooms.keys())[0]
 
         event = JournalWriteEvent(
@@ -432,7 +434,7 @@ class TestFoldEvents:
     def test_fold_journal_read(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        entry_id = "journal_1"
+        entry_id = JournalId("journal_1")
         room_id = list(state.rooms.keys())[0]
 
         # First write
@@ -466,7 +468,7 @@ class TestFoldEvents:
     def test_fold_revelation(self):
         state = self.create_minimal_state()
         char_id = list(state.characters.keys())[0]
-        lore_fact_id = "lore_fact_tier1"
+        lore_fact_id = LoreFactId("lore_fact_tier1")
 
         event = RevelationEvent(
             session_id=state.session_id,

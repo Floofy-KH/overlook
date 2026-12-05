@@ -6,12 +6,13 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..models import (
     CharacterId,
     CharacterSheet,
     GameState,
+    LoreFact,
     LoreFactId,
     RiftLevel,
     SanityLevel,
@@ -24,6 +25,7 @@ from ..models.events import (
     TrustChangeEvent,
     new_trace_id,
 )
+from ..models.lore import RevelationDAG
 from .revelation import apply_tier_crossing_cost, check_tier_crossing
 
 
@@ -36,7 +38,7 @@ class SanityResult:
     new_level: SanityLevel
     level_changed: bool
     triggered_revelation: LoreFactId | None = None
-    events: list = None  # List of generated events
+    events: list = field(default_factory=list)  # List of generated events
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +49,7 @@ class RiftResult:
     old_level: RiftLevel
     new_level: RiftLevel
     level_changed: bool
-    events: list = None
+    events: list = field(default_factory=list)
 
 
 def apply_sanity_cost(
@@ -290,9 +292,9 @@ def _check_sanity_revelation_trigger(
 
 
 def calculate_sanity_cost_for_revelation(
-    fact: any,  # LoreFact
+    fact: LoreFact,
     character: CharacterSheet,
-    dag: any,  # RevelationDAG
+    dag: RevelationDAG,
 ) -> int:
     """Calculate sanity cost for learning a fact, including tier crossing."""
     base_cost = fact.sanity_cost if hasattr(fact, "sanity_cost") else 0

@@ -12,13 +12,24 @@ Validates:
 from __future__ import annotations
 
 import asyncio
+
 import pytest
 
-from backend.agents.client import LLMCallResult
-from backend.agents.voices import DialogueLine, NPCVoiceProposal, NPCVoices, NPCVoicesConfig
-from backend.engine.models import NPCId, new_character_id, new_npc_id, new_player_id, new_session_id, new_trace_id
-from backend.engine.models.npc import BeliefMode, NPC, NPCRole
-from backend.engine.models.projections import NPCProjection
+from backend.agents.client import LLMCallResult, OpenRouterClient
+from backend.agents.voices import NPCVoiceProposal, NPCVoices, NPCVoicesConfig
+from backend.engine.models import (
+    KnowledgeSliceId,
+    NPCId,
+    RoomId,
+    ZoneId,
+    new_character_id,
+    new_npc_id,
+    new_player_id,
+    new_session_id,
+    new_trace_id,
+)
+from backend.engine.models.npc import NPC, BeliefMode, NPCRole
+from backend.engine.models.projections import NPCProjection, ProjectionType
 from backend.engine.models.state import CharacterSheet, Location
 
 
@@ -37,18 +48,19 @@ def make_npc_projection(
         name=npc_name,
         role=NPCRole.STAFF,
         description="A hotel employee",
-        knowledge_slice_id=new_npc_id(),  # placeholder id
+        knowledge_slice_id=KnowledgeSliceId(str(new_npc_id())),  # placeholder id
         belief_mode=belief_mode,
         motivation="Keep the hotel running",
         fear="The storm",
     )
+
     # Build a fake KnowledgeSlice-like object with name/description attributes
     class _Slice:
         name = slice_name
         description = slice_desc
 
     return NPCProjection(
-        projection_type="npc",
+        projection_type=ProjectionType.NPC,
         recipient_id=str(npc.npc_id),
         npc_id=npc.npc_id,
         session_id=new_session_id(),
@@ -61,8 +73,7 @@ def make_npc_projection(
             player_id=new_player_id(),
             name=npc_name,
             archetype="staff",
-            description="A hotel employee",
-            location=Location(room_id="lobby", zone_id="ground_floor"),
+            location=Location(room_id=RoomId("lobby"), zone_id=ZoneId("ground_floor")),
         ),
         perceived_characters=[],
         recent_events=[],
@@ -71,7 +82,7 @@ def make_npc_projection(
     )
 
 
-class _FakeClient:
+class _FakeClient(OpenRouterClient):
     """Mock OpenRouterClient that returns canned responses."""
 
     def __init__(self, responses: list[str]):
@@ -82,10 +93,12 @@ class _FakeClient:
     async def chat_completion(
         self,
         messages: list[dict[str, str]],
+        *,
         trace_id: str,
-        model: str,
-        temperature: float,
-        max_tokens: int,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        response_format: dict | None = None,
     ) -> LLMCallResult:
         self.last_messages = messages
         idx = min(self.call_count, len(self._responses) - 1)
@@ -93,7 +106,7 @@ class _FakeClient:
         self.call_count += 1
         return LLMCallResult(
             content=content,
-            model=model,
+            model=model or "test",
             trace_id=trace_id,
             prompt_tokens=5,
             completion_tokens=len(content.split()),
@@ -118,7 +131,9 @@ async def test_voices_responds_from_knowledge_slice():
     proposal = await voices.respond(proj, "Tell me about the hotel.")
 
     assert isinstance(proposal, NPCVoiceProposal)
-    assert proposal.dialogue.text == "I've worked here twenty years, and I know every creak in these floors."
+    assert proposal.dialogue.text == (
+        "I've worked here twenty years, and I know every creak in these floors."
+    )
     assert proposal.dialogue.belief_mode == BeliefMode.CORRECT.value
     assert proposal.attempts == 1
     assert voices.stats["calls"] == 1
@@ -160,7 +175,7 @@ async def test_voices_exhausts_retries():
     voices = NPCVoices(client=client, config=NPCVoicesConfig(max_retries=3))
     proj = make_npc_projection()
 
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         await voices.respond(proj, "Say something.")
 
 
@@ -169,7 +184,6 @@ async def test_voices_concurrent_does_not_serialize():
     """Multiple NPC responses run concurrently."""
     import time
 
-    responses = []
     call_times = []
 
     async def slow_completion(*args, **kwargs):
@@ -188,7 +202,7 @@ async def test_voices_concurrent_does_not_serialize():
             attempts=1,
         )
 
-    class _SlowClient:
+    class _SlowClient(OpenRouterClient):
         async def chat_completion(self, *a, **k):
             return await slow_completion(*a, **k)
 
@@ -200,6 +214,7 @@ async def test_voices_concurrent_does_not_serialize():
     requests = [(proj, "a", None), (proj, "b", None), (proj, "c", None)]
 
     start = time.monotonic()
+    requests: list[tuple[NPCProjection, str, str | None]] = requests
     results = await voices.respond_concurrent(requests)
     elapsed = time.monotonic() - start
 
@@ -220,15 +235,3 @@ async def test_voices_trace_id_propagation():
 
     assert proposal.trace_id == trace_id
     assert client.last_messages is not None
-
-
-class NPCVoicesConfig:
-    def __init__(self, model="openrouter/auto", temperature=0.7, max_tokens=300, max_retries=2):
-        self.model = model
-        self.temperature = temperature
-        self.max_tokens = max_tokens
-        self.max_retries = max_retries
-
-
-# Re-export for the test module's own use (the real config lives in voices.py)
-

@@ -7,6 +7,7 @@ Pure domain logic - no framework imports, no I/O, no LLM calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from ..models import (
     CharacterId,
@@ -33,7 +34,7 @@ def evaluate_revelations(
     character: CharacterSheet,
     state: GameState,
     trigger: str = "action",
-    trigger_context: dict = None,
+    trigger_context: dict[str, Any] | None = None,
 ) -> RevelationResult:
     """
     Evaluate revelation DAG for a character given current state.
@@ -267,13 +268,13 @@ def _evaluate_condition(
     elif op == "less_equal":
         return value <= target
     elif op == "contains":
-        return target in value if hasattr(value, "__contains__") else False
+        return target in value if isinstance(value, (str, list, tuple, set, dict)) else False
     elif op == "not_contains":
-        return target not in value if hasattr(value, "__contains__") else True
+        return target not in value if isinstance(value, (str, list, tuple, set, dict)) else True
     elif op == "in":
-        return value in target if hasattr(target, "__contains__") else False
+        return value in target if isinstance(target, (str, list, tuple, set, dict)) else False
     elif op == "not_in":
-        return value not in target if hasattr(target, "__contains__") else True
+        return value not in target if isinstance(target, (str, list, tuple, set, dict)) else True
     elif op == "all_of":
         return all(_evaluate_condition(sub, state, character_id) for sub in condition.subconditions)
     elif op == "any_of":
@@ -282,7 +283,7 @@ def _evaluate_condition(
     return False
 
 
-def _get_state_value(state: GameState, path: str, character_id: str) -> any:
+def _get_state_value(state: GameState, path: str, character_id: str) -> Any:
     """Extract a value from game state using a dot-separated path."""
     parts = path.split(".")
     current = state

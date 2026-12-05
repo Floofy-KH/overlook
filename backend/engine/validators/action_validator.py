@@ -12,13 +12,13 @@ from ..models import (
     CharacterId,
     EngineError,
     GameState,
+    JournalId,
     LoreFactId,
     NPCId,
     PreconditionError,
     Prop,
     PropId,
     RoomId,
-    ValidatedAction,
     ValidatedCorruptEchoAction,
     ValidatedExamineAction,
     ValidatedIntercomAction,
@@ -35,6 +35,7 @@ from ..models import (
     ValidationError,
     ZoneId,
 )
+from ..models.actions import AnyValidatedAction
 from ..rules.communication import get_intercom_status, get_phone_line_status
 from ..rules.hotel_economy import can_spend_activity_points
 from .preconditions import (
@@ -47,7 +48,7 @@ from .preconditions import (
 )
 
 
-def validate_action(draft: ActionDraft, state: GameState) -> ValidatedAction | list[EngineError]:
+def validate_action(draft: ActionDraft, state: GameState) -> AnyValidatedAction | list[EngineError]:
     """
     Validate an action draft against current game state.
 
@@ -283,7 +284,7 @@ def _validate_read_journal(
     if precond_errors:
         return precond_errors
 
-    entry = state.all_journal_entries.get(entry_id)
+    entry = state.all_journal_entries.get(JournalId(entry_id))
     if not entry:
         return [ValidationError(f"Journal entry {entry_id} not found", "target_id", entry_id)]
 
@@ -659,7 +660,7 @@ def _validate_whisper(
 
     is_true = draft.parameters.get("is_true", False)
     related_lore_fact = draft.parameters.get("related_lore_fact")
-    if related_lore_fact and not isinstance(related_lore_fact, str):
+    if related_lore_fact is not None:
         related_lore_fact = LoreFactId(str(related_lore_fact))
 
     # Check hotel activity points

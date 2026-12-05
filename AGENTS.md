@@ -18,7 +18,7 @@ structured errors → bounded retry.
 - Backend: Python 3.12+, FastAPI, Pydantic v2, SQLite (WAL). One process, one DB file.
 - Frontend: TypeScript + React + Vite. API types generated from OpenAPI, never hand-written.
 - LLM: OpenRouter through one thin async wrapper (retries, cost/token/trace accounting).
-- Tooling: uv, pytest, Ruff, Pyright.
+- Tooling: uv, pytest, Ruff, Pyright, and frontend ESLint/TypeScript.
 
 ## Hard rules (violating any of these is a bug even if tests pass)
 1. `backend/engine/` is PURE: no framework imports, no I/O, no LLM calls.
@@ -53,12 +53,16 @@ frontend/src/        player UI (feed/sheet/composer) + keeper console
 ```
 
 ## Testing expectations
-- For every change, run the static checks before finishing:
-  `uv run ruff check . && uv run pyright backend/`
-  This single command runs Ruff linting and Pyright type checking. Fix diagnostics
-  caused by your changes; if the repository-wide check still fails on unrelated,
-  pre-existing diagnostics, report that rather than broadening the task to fix them.
+- For every change, run every configured linter and type checker before finishing:
+  `uv run ruff check . && uv run pyright backend/ && cd frontend && npm run lint && npm run build`
+  Also run `uv run ruff format --check .`. All checks must pass with zero
+  diagnostics or warnings. Fix existing and newly introduced findings; do not
+  waive, suppress, or dismiss diagnostics as pre-existing without approval.
 - Run the relevant pytest suites for behavior changes.
+- Do not commit, push, or otherwise finalize any code changes until all required
+  linters, type checkers, builds, and relevant tests pass with no warnings.
+  If any check cannot be made clean, stop before committing and report the exact
+  failing command and diagnostics.
 - Engine: exhaustive pytest coverage. Event-sourcing replay equality test is
   sacred — any state model change must keep replays byte-identical or justify why.
 - Projection leaks: dedicated tests assert one character's unseen knowledge

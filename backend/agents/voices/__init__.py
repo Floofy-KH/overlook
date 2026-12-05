@@ -5,6 +5,6 @@ receive NPC projections (sanitized views) and return DialogueLine proposals.
 They never mutate game state.
 """
 
-from .voices import NPCVoices, NPCVoiceProposal, DialogueLine, NPCVoicesConfig
+from .voices import DialogueLine, NPCVoiceProposal, NPCVoices, NPCVoicesConfig
 
 __all__ = ["NPCVoices", "NPCVoiceProposal", "DialogueLine", "NPCVoicesConfig"]

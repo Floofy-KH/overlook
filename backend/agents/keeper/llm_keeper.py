@@ -260,7 +260,7 @@ class LLMKeeper:
         )
         proposals: dict[CharacterId, KeeperProposal] = {}
         for character_id, result in zip(player_intents, results, strict=True):
-            if isinstance(result, Exception):
+            if isinstance(result, BaseException):
                 logger.error("Keeper failed to interpret intent for %s: %s", character_id, result)
             else:
                 proposals[character_id] = result

@@ -12,8 +12,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from .events import GameEvent
-from .ids import CharacterId, NPCId, PlayerId, RoomId, SessionId, ZoneId
-from .lore import LoreFact
+from .ids import (
+    CharacterId,
+    KnowledgeSliceId,
+    NPCId,
+    PlayerId,
+    RoomId,
+    SessionId,
+    ZoneId,
+)
+from .lore import KnowledgeSlice, LoreFact
 from .npc import NPC, BeliefMode
 from .state import (
     CharacterSheet,
@@ -55,7 +63,7 @@ class ProjectionContext(BaseModel):
 class Projection(BaseModel):
     """Base projection - sanitized game state view."""
 
-    projection_type: ProjectionType
+    projection_type: Any
     recipient_id: str
     session_id: SessionId
     round_number: int
@@ -140,7 +148,7 @@ class KeeperProjection(Projection):
 
     # All characters (PCs + NPCs)
     all_characters: dict[CharacterId, CharacterSheet] = Field(default_factory=dict)
-    all_npcs: dict[NPCId, NPC] = Field(default_factory=dict)
+    all_npcs: dict[NPCId, CharacterSheet] = Field(default_factory=dict)
 
     # All locations
     all_zones: dict[ZoneId, Zone] = Field(default_factory=dict)
@@ -180,7 +188,7 @@ class NPCProjection(Projection):
     knowledge_slice: Any = None  # KnowledgeSlice object
 
     # NPC's own character sheet
-    own_character: CharacterSheet
+    own_character: CharacterSheet | None = None
 
     # Characters in same room (perceived through belief mode)
     perceived_characters: list[CharacterSheet] = Field(default_factory=list)
@@ -208,11 +216,11 @@ class NarratorProjection(Projection):
 
     # Target character (for personalized narration)
     target_character_id: CharacterId
-    target_character: CharacterSheet
+    target_character: CharacterSheet | None
 
     # Location context
-    room: Room
-    zone: Zone
+    room: Room | None
+    zone: Zone | None
 
     # Atmosphere cues
     atmosphere: list[str] = Field(default_factory=list)  # "oppressive silence", "flickering lights"
@@ -398,22 +406,44 @@ def build_npc_projection(
     if not char_sheet:
         raise ValueError(f"NPC {npc.npc_id} has no character sheet")
 
-    # Knowledge slice data stored on NPC's character sheet custom_data
-    # during scenario loading (see backend/scenarios/loader.py)
-    slice_cd = char_sheet.custom_data or {}
-    knowledge_slice = {
-        "slice_id": slice_cd.get("knowledge_slice", ""),
-        "name": slice_cd.get("knowledge_slice_name", ""),
-        "description": slice_cd.get("knowledge_slice_description", ""),
-        "lore_fact_ids": list(
-            char_sheet.knowledge.known_lore_facts
-            if char_sheet.knowledge
-            else set()
-        ),
-        "belief_mode": slice_cd.get("belief_mode", "correct"),
-        "corruption_level": 0.0,
-        "source": slice_cd.get("belief_mode", "correct"),
-    }
+    # Scenario loading stores the NPC's assigned slice metadata on custom_data.
+    custom_data = char_sheet.custom_data or {}
+    slice_id = custom_data.get("knowledge_slice")
+    knowledge_slice = None
+    if slice_id:
+        knowledge_slice = KnowledgeSlice(
+            slice_id=KnowledgeSliceId(slice_id),
+            name=custom_data.get("knowledge_slice_name", ""),
+            description=custom_data.get("knowledge_slice_description", ""),
+            lore_fact_ids=(
+                set(char_sheet.knowledge.known_lore_facts) if char_sheet.knowledge else set()
+            ),
+            belief_mode=custom_data.get("belief_mode", npc.belief_mode.value),
+            corruption_level=npc.current_corruption,
+            source="residual",
+        )
+
+    room_characters = state.get_characters_in_room(char_sheet.location.room_id)
+    perceived_characters = [
+        _perceive_character(character, npc.belief_mode)
+        for character in room_characters
+        if character.character_id != char_sheet.character_id
+    ]
+    return NPCProjection(
+        projection_type=ProjectionType.NPC,
+        recipient_id=str(npc.npc_id),
+        session_id=state.session_id,
+        round_number=state.round_number,
+        timestamp="",
+        npc_id=npc.npc_id,
+        belief_mode=npc.belief_mode,
+        knowledge_slice=knowledge_slice,
+        own_character=char_sheet,
+        perceived_characters=perceived_characters,
+        recent_events=[],
+        motivation=npc.motivation or custom_data.get("motivation", ""),
+        fear=npc.fear or custom_data.get("fear", ""),
+    )
 
 
 def build_narrator_projection(
@@ -443,8 +473,19 @@ def build_narrator_projection(
         events_to_narrate=events,
         target_character_id=character_id,
         target_character=character,
-        room=room,
-        zone=zone,
+        room=room
+        or Room(
+            room_id=character.location.room_id,
+            zone_id=character.location.zone_id,
+            name="Unknown",
+            description="",
+        ),
+        zone=zone
+        or Zone(
+            zone_id=character.location.zone_id,
+            name="Unknown",
+            description="",
+        ),
         atmosphere=atmosphere,
         sensory_details=sensory,
         narrative_style="1970s cosmic horror, slow dread, period-accurate",

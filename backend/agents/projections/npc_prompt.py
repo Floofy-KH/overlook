@@ -19,15 +19,12 @@ def build_npc_system_prompt(npc_projection: NPCProjection) -> str:
     npc = npc_projection
     mode = npc.belief_mode.value if hasattr(npc.belief_mode, "value") else str(npc.belief_mode)
     slice_name = (
-        npc.knowledge_slice.name
-        if npc.knowledge_slice and hasattr(npc.knowledge_slice, "name")
-        else str(npc.knowledge_slice)
+        npc.knowledge_slice.name if npc.knowledge_slice is not None else str(npc.knowledge_slice)
     )
-    slice_desc = (
-        npc.knowledge_slice.description
-        if npc.knowledge_slice and hasattr(npc.knowledge_slice, "description")
-        else ""
-    )
+    slice_desc = npc.knowledge_slice.description if npc.knowledge_slice is not None else ""
+
+    if npc.own_character is None:
+        raise ValueError("NPC projection is missing its own character sheet")
 
     return (
         f"You are {npc.own_character.name}, an NPC in the Grandview Hotel. "
@@ -69,7 +66,7 @@ def build_npc_user_prompt(npc_projection: NPCProjection, player_said: str) -> st
     npc = npc_projection
 
     lines: list[str] = []
-    lines.append(f"A player's character said to you: \"{player_said}\"")
+    lines.append(f'A player\'s character said to you: "{player_said}"')
 
     if npc.perceived_characters:
         lines.append("\nCharacters you perceive in the room:")

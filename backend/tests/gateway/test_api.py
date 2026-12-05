@@ -32,21 +32,21 @@ class _Store:
                 player_id=self.player_a,
                 session_id=self.session_id,
                 character_id=self.character_a,
-                joined_at=None,
+                joined_at=datetime.now(UTC),
                 is_connected=True,
             ),
             PlayerSessionInfo(
                 player_id=self.player_b,
                 session_id=self.session_id,
                 character_id=self.character_b,
-                joined_at=None,
+                joined_at=datetime.now(UTC),
                 is_connected=True,
             ),
             PlayerSessionInfo(
                 player_id=PlayerId("keeper"),
                 session_id=self.session_id,
                 character_id=None,
-                joined_at=None,
+                joined_at=datetime.now(UTC),
                 is_connected=True,
                 is_keeper=True,
             ),
@@ -70,6 +70,9 @@ class _Store:
 class _Keeper:
     stats = {"total_calls": 2, "total_tokens": 50, "total_cost_usd": 0.01}
 
+    def __init__(self) -> None:
+        self.describe_scene = AsyncMock(return_value="")
+
 
 def _client(monkeypatch, round_number: int = 0):
     store = _Store(round_number=round_number)
@@ -92,7 +95,7 @@ def _client(monkeypatch, round_number: int = 0):
     import backend.gateway.api as api
 
     monkeypatch.setattr(api, "run_round_async", run_round)
-    client = TestClient(create_app(store, _Keeper()))
+    client = TestClient(create_app(cast(SessionStore, store), cast(LLMKeeper, _Keeper())))
     return client, store, run_round
 
 
@@ -166,7 +169,7 @@ def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
     client, store, _ = _client(monkeypatch)
     keeper = _Keeper()
     keeper.describe_scene = AsyncMock(return_value="A ledger rests on the desk.")
-    client = TestClient(create_app(store, keeper))
+    client = TestClient(create_app(cast(SessionStore, store), cast(LLMKeeper, keeper)))
     monkeypatch.setattr(
         api,
         "build_projection",
@@ -193,6 +196,7 @@ def test_resolve_requires_all_assigned_player_intents_and_forwards_characters(mo
     )
 
     assert response.status_code == 200
+    assert run_round.await_args is not None
     assert response.json()["keeper_summary"] == "Two actions resolved."
     assert response.json()["characters"][str(store.character_a)]["prose_summary"] == (
         "Alice looks around."
@@ -215,6 +219,7 @@ def test_resolve_accepts_partial_intents_but_rejects_unknown_players(monkeypatch
     )
 
     assert partial.status_code == 200
+    assert run_round.await_args is not None
     assert run_round.await_args.kwargs["player_intents"] == {
         store.character_a: "I wait",
     }

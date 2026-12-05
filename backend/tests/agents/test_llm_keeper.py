@@ -15,11 +15,12 @@ from typing import Any
 
 import pytest
 
-from backend.agents.client import LLMCallResult
+from backend.agents.client import LLMCallResult, OpenRouterClient
 from backend.agents.keeper.llm_keeper import KeeperProposal, LLMKeeper
 from backend.engine.models import (
     ActionType,
     EngineError,
+    RoomId,
     ValidationError,
     new_character_id,
     new_room_id,
@@ -41,7 +42,7 @@ from backend.engine.models.state import (
 from backend.engine.projections import build_projection
 
 
-def _make_state() -> GameState:
+def _make_state() -> tuple[GameState, RoomId]:
     """Create a minimal game state for testing."""
     session_id = new_session_id()
     zone_id = new_zone_id()
@@ -59,8 +60,8 @@ def _make_state() -> GameState:
         ),
         zones={zone_id: Zone(zone_id=zone_id, name="Test", description="test zone", room_ids=[])},
         rooms={
-            "room_test": Room(
-                room_id="room_test",
+            RoomId("room_test"): Room(
+                room_id=RoomId("room_test"),
                 zone_id=zone_id,
                 name="Test Room",
                 description="A test room",
@@ -74,7 +75,7 @@ def _make_state() -> GameState:
                 name="Room 2",
                 description="Adjacent room",
                 prop_ids=[],
-                connected_room_ids={"south": "room_test"},
+                connected_room_ids={"south": RoomId("room_test")},
                 lighting="electric",
             ),
         },
@@ -84,7 +85,7 @@ def _make_state() -> GameState:
                 character_id=char_id,
                 name="Test Char",
                 archetype="caretaker",
-                location=Location(zone_id=zone_id, room_id="room_test"),
+                location=Location(zone_id=zone_id, room_id=RoomId("room_test")),
                 sanity=70,
                 knowledge=KnowledgeSet(known_lore_facts=set()),
             )
@@ -101,7 +102,7 @@ def _make_state() -> GameState:
     return state, room2_id
 
 
-class _FakeClient:
+class _FakeClient(OpenRouterClient):
     """Mock OpenRouterClient that returns controlled responses."""
 
     def __init__(self, responses: list[str], finish_reasons: list[str | None] | None = None):
@@ -112,15 +113,24 @@ class _FakeClient:
         self.last_messages = None
         self.max_token_limits: list[int | None] = []
 
-    async def chat_completion(self, *, trace_id: str, **kwargs: Any) -> LLMCallResult:
+    async def chat_completion(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        trace_id: str,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
+    ) -> LLMCallResult:
         response = (
             self.responses[self.call_count]
             if self.call_count < len(self.responses)
             else self.responses[-1]
         )
         self.call_count += 1
-        self.last_messages = [message["content"] for message in kwargs["messages"]]
-        self.max_token_limits.append(kwargs.get("max_tokens"))
+        self.last_messages = [message["content"] for message in messages]
+        self.max_token_limits.append(max_tokens)
         return LLMCallResult(
             content=response,
             model="test-model",
@@ -168,6 +178,7 @@ async def test_describe_scene_uses_only_character_projection():
     description = await keeper.describe_scene(projection)
 
     assert description == "A bare desk stands beneath the low ceiling."
+    assert client.last_messages is not None
     system_prompt, user_prompt = client.last_messages
     assert "do not add" in system_prompt.lower()
     assert "ROOM DESCRIPTION: A test room" in user_prompt
@@ -191,6 +202,7 @@ async def test_truncated_action_response_continues_json_before_validation():
     assert proposal.attempts == 1
     assert client.call_count == 2
     assert client.max_token_limits == [400, 400]
+    assert client.last_messages is not None
     assert "Continue exactly where your previous response stopped" in client.last_messages[-1]
     assert keeper.stats["total_calls"] == 2
     assert keeper.stats["total_tokens"] == 60

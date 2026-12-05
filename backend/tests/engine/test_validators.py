@@ -6,9 +6,11 @@ import pytest
 
 from backend.engine.models import (
     ActionType,
+    JournalId,
     Location,
     LoreFactId,
     LoreTier,
+    PreconditionError,
     PropType,
     RoomCondition,
     RoomId,
@@ -154,6 +156,7 @@ class TestMovementPreconditions:
 
         errors = check_movement_preconditions(char, room_id1, state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "already_in_room"
 
     def test_invalid_move_nonexistent_room(self):
@@ -163,6 +166,7 @@ class TestMovementPreconditions:
 
         errors = check_movement_preconditions(char, fake_room, state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "invalid_target_room"
 
     def test_invalid_move_locked_room(self):
@@ -184,6 +188,7 @@ class TestMovementPreconditions:
 
         errors = check_movement_preconditions(char, room_id2, state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "room_locked"
 
     def test_invalid_move_incapacitated(self):
@@ -196,6 +201,7 @@ class TestMovementPreconditions:
 
         errors = check_movement_preconditions(char, room_id2, state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "incapacitated"
 
 
@@ -239,6 +245,7 @@ class TestCommunicationPreconditions:
 
         errors = check_communication_preconditions(char1, char2_id, state, "talk")
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "not_same_room"
 
     def test_phone_lines_cut_by_storm(self):
@@ -273,6 +280,7 @@ class TestCommunicationPreconditions:
 
         errors = check_communication_preconditions(char1, char2_id, state, "phone")
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "phone_lines_down"
 
     def test_intercom_requires_intercom_prop(self):
@@ -282,6 +290,7 @@ class TestCommunicationPreconditions:
 
         errors = check_communication_preconditions(char1, zone_id, state, "intercom")
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "no_intercom"
 
 
@@ -314,6 +323,7 @@ class TestExaminePreconditions:
         prop_id = list(state.props.keys())[0]
         errors = check_examine_preconditions(char, str(prop_id), state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "too_dark"
 
     def test_valid_examine_with_flashlight(self):
@@ -373,6 +383,7 @@ class TestUsePreconditions:
 
         errors = check_use_preconditions(char, prop_id, state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "prop_not_accessible"
 
     def test_invalid_use_consumable_no_uses(self):
@@ -387,6 +398,7 @@ class TestUsePreconditions:
 
         errors = check_use_preconditions(char, prop_id, state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "no_uses_remaining"
 
 
@@ -436,6 +448,7 @@ class TestSharePreconditions:
 
         errors = check_share_preconditions(char1, char2_id, ["unknown_fact"], state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "actor_unknown_facts"
 
 
@@ -445,7 +458,7 @@ class TestReadJournalPreconditions:
     def test_valid_read_own_journal(self):
         state = create_test_state()
         char = list(state.characters.values())[0]
-        entry_id = "journal_1"
+        entry_id = JournalId("journal_1")
 
         # Add journal entry by this character
         entry = JournalEntry(
@@ -466,6 +479,7 @@ class TestReadJournalPreconditions:
 
         errors = check_read_journal_preconditions(char, "nonexistent", state)
         assert len(errors) == 1
+        assert isinstance(errors[0], PreconditionError)
         assert errors[0].precondition == "entry_not_found"
 
 
@@ -483,7 +497,7 @@ class TestValidateAction:
         )
 
         result = validate_action(draft, state)
-        assert hasattr(result, "action_type")
+        assert not isinstance(result, list)
         assert result.action_type == ActionType.MOVE
         assert result.target_id == room_id2
 
@@ -498,7 +512,7 @@ class TestValidateAction:
         )
 
         result = validate_action(draft, state)
-        assert hasattr(result, "action_type")
+        assert not isinstance(result, list)
         assert result.action_type == ActionType.EXAMINE
         assert result.accessible is True
 
@@ -523,7 +537,7 @@ class TestValidateAction:
         )
 
         result = validate_action(draft, state)
-        assert hasattr(result, "action_type")
+        assert not isinstance(result, list)
         assert result.action_type == ActionType.TALK
         assert result.same_room is True
 
@@ -537,7 +551,7 @@ class TestValidateAction:
         )
 
         result = validate_action(draft, state)
-        assert hasattr(result, "action_type")
+        assert not isinstance(result, list)
         assert result.action_type == ActionType.SHOUT
         assert result.message == "Hello!"
 

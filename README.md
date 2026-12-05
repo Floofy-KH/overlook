@@ -60,15 +60,19 @@ Create a session from the lobby, or select an existing one, then join as a playe
 
 ### Useful checks
 
-Backend tests and type checking (from repository root):
+Backend tests, linting, and type checking (from repository root):
 
 ```powershell
 uv run pytest backend/tests/
+uv run ruff check .
+uv run ruff format --check .
 uv run pyright backend/
 ```
 
-Frontend production build (from `frontend/`):
+Frontend linting, TypeScript type checking, and production build (from `frontend/`):
 
 ```powershell
+npm ci
+npm run lint
 npm run build
 ```

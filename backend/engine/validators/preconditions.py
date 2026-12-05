@@ -11,6 +11,7 @@ from ..models import (
     CharacterSheet,
     EngineError,
     GameState,
+    JournalId,
     PreconditionError,
     PropId,
     RoomId,
@@ -209,6 +210,7 @@ def check_communication_preconditions(
         )
 
     # For intercom, target_id is a ZoneId, not a CharacterId
+    target: CharacterSheet | None = None
     if channel == "intercom":
         zone_id = ZoneId(str(target_id))
         zone = state.get_zone(zone_id)
@@ -222,7 +224,7 @@ def check_communication_preconditions(
         # Skip character target checks for intercom
     else:
         # Check target character exists
-        target = state.get_character(target_id)
+        target = state.get_character(CharacterId(target_id))
         if not target:
             errors.append(
                 PreconditionError(
@@ -244,7 +246,7 @@ def check_communication_preconditions(
             )
 
     # Channel-specific checks
-    if channel == "talk":
+    if channel == "talk" and target is not None:
         if actor.location.room_id != target.location.room_id:
             errors.append(
                 PreconditionError(
@@ -261,7 +263,7 @@ def check_communication_preconditions(
         # Shout is handled separately - can reach adjacent rooms
         pass
 
-    elif channel == "phone":
+    elif channel == "phone" and target is not None:
         # Check phone line status
         line_status = get_phone_line_status(state)
         if not line_status["functional"]:
@@ -592,7 +594,7 @@ def check_read_journal_preconditions(
         )
 
     # Check entry exists
-    entry = state.all_journal_entries.get(entry_id)
+    entry = state.all_journal_entries.get(JournalId(entry_id))
     if not entry:
         errors.append(
             PreconditionError(

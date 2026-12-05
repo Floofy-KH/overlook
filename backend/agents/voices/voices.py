@@ -8,17 +8,15 @@ game state — the engine applies all actions separately.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
 from backend.agents.client import LLMCallResult, OpenRouterClient
-from backend.engine.models import CharacterId, NPCId, new_trace_id
-from backend.engine.models.projections import NPCProjection
-from backend.engine.models.state import CharacterSheet
 from backend.agents.projections.npc_prompt import (
     build_npc_system_prompt,
     build_npc_user_prompt,
 )
+from backend.engine.models import NPCId, new_trace_id
+from backend.engine.models.projections import NPCProjection
 
 logger = logging.getLogger("nightshift.agents.voices.voices")
 
@@ -141,6 +139,9 @@ class NPCVoices:
                 if not raw_response:
                     raise ValueError("NPC returned empty dialogue")
 
+                if npc_projection.own_character is None:
+                    raise ValueError("NPC projection is missing its own character sheet")
+
                 dialogue = DialogueLine(
                     npc_id=npc_id,
                     npc_name=npc_projection.own_character.name,
@@ -216,7 +217,7 @@ class NPCVoices:
 
         proposals: list[NPCVoiceProposal] = []
         for result in results:
-            if isinstance(result, Exception):
+            if isinstance(result, BaseException):
                 logger.error("Voices concurrent request failed: %s", result)
             else:
                 proposals.append(result)

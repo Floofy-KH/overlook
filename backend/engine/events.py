@@ -9,13 +9,33 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .models import (
+    ActionEvent,
+    ClockTickEvent,
+    CorruptEchoEvent,
     EventType,
+    FalseBeliefFormedEvent,
     GameEvent,
     GameState,
+    HotelActionEvent,
+    JournalReadEvent,
+    JournalWriteEvent,
+    KnowledgeGainedEvent,
+    LockDoorEvent,
+    MoveEvent,
+    NightAdvanceEvent,
     PlayerJoinedEvent,
+    RevelationEvent,
+    RiftEvent,
     RoundStartEvent,
+    SanityEvent,
     SessionId,
     SessionStartEvent,
+    ShowThingEvent,
+    StormAdvanceEvent,
+    TierCrossingEvent,
+    TrustChangeEvent,
+    UseEvent,
+    WhisperEvent,
 )
 from .models.state import (
     CharacterId,
@@ -24,6 +44,7 @@ from .models.state import (
     FalseBelief,
     HotelActorState,
     JournalEntry,
+    JournalId,
     Location,
     LoreFactId,
     NPCId,
@@ -104,7 +125,9 @@ def _apply_player_joined(state: GameState, event: PlayerJoinedEvent) -> GameStat
 
 def _apply_move(state: GameState, event: GameEvent) -> GameState:
     """Apply move event."""
-    if not isinstance(event, type(event)) or not hasattr(event, "from_room"):
+    if not isinstance(event, MoveEvent):
+        return state
+    if event.actor_id is None:
         return state
     char = state.characters.get(event.actor_id)
     if not char:
@@ -126,7 +149,7 @@ def _apply_move(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_sanity_change(state: GameState, event: GameEvent) -> GameState:
     """Apply sanity change event."""
-    if not hasattr(event, "character_id") or not hasattr(event, "delta"):
+    if not isinstance(event, SanityEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -140,7 +163,7 @@ def _apply_sanity_change(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_rift_change(state: GameState, event: GameEvent) -> GameState:
     """Apply rift/trust change event."""
-    if not hasattr(event, "character_id") or not hasattr(event, "target_id"):
+    if not isinstance(event, RiftEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -157,7 +180,7 @@ def _apply_rift_change(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_trust_change(state: GameState, event: GameEvent) -> GameState:
     """Apply a trust change without overwriting the corresponding rift value."""
-    if not hasattr(event, "character_id") or not hasattr(event, "target_id"):
+    if not isinstance(event, TrustChangeEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -172,7 +195,7 @@ def _apply_trust_change(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_knowledge_gained(state: GameState, event: GameEvent) -> GameState:
     """Apply knowledge gained event."""
-    if not hasattr(event, "character_id") or not hasattr(event, "lore_fact_id"):
+    if not isinstance(event, KnowledgeGainedEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -188,7 +211,7 @@ def _apply_knowledge_gained(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_false_belief_formed(state: GameState, event: GameEvent) -> GameState:
     """Apply false belief formed event."""
-    if not hasattr(event, "character_id") or not hasattr(event, "belief_content"):
+    if not isinstance(event, FalseBeliefFormedEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -210,9 +233,7 @@ def _apply_false_belief_formed(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_hotel_action(state: GameState, event: GameEvent) -> GameState:
     """Apply hotel action event."""
-    if not hasattr(event, "activity_points_spent") or not hasattr(
-        event, "remaining_activity_points"
-    ):
+    if not isinstance(event, HotelActionEvent):
         return state
     new_hotel = state.hotel.model_copy(
         update={
@@ -227,7 +248,7 @@ def _apply_hotel_action(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_storm_advance(state: GameState, event: GameEvent) -> GameState:
     """Apply storm advance event."""
-    if not hasattr(event, "new_stage"):
+    if not isinstance(event, StormAdvanceEvent):
         return state
     # Storm is a one-way ratchet - only advance forward
     if event.new_stage > state.storm.current_stage:
@@ -243,7 +264,7 @@ def _apply_storm_advance(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_night_advance(state: GameState, event: GameEvent) -> GameState:
     """Apply night advance event."""
-    if not hasattr(event, "new_night") or not hasattr(event, "hotel_activity_reset"):
+    if not isinstance(event, NightAdvanceEvent):
         return state
     new_hotel = state.hotel.model_copy(update={"activity_points": event.hotel_activity_reset})
     return state.model_copy(
@@ -253,7 +274,7 @@ def _apply_night_advance(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_clock_tick(state: GameState, event: GameEvent) -> GameState:
     """Apply clock tick event."""
-    if not hasattr(event, "clock_name") or not hasattr(event, "new_value"):
+    if not isinstance(event, ClockTickEvent):
         return state
 
     # Special handling for storm clock - updates storm.rounds_at_stage
@@ -271,7 +292,7 @@ def _apply_clock_tick(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_whisper(state: GameState, event: GameEvent) -> GameState:
     """Apply whisper event - may create false belief or knowledge."""
-    if not hasattr(event, "target_id") or not hasattr(event, "content"):
+    if not isinstance(event, WhisperEvent | ShowThingEvent):
         return state
     # Whisper effects are handled via sanity/knowledge events
     return state
@@ -279,7 +300,7 @@ def _apply_whisper(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_lock_door(state: GameState, event: GameEvent) -> GameState:
     """Apply lock door event."""
-    if not hasattr(event, "room_id") or not hasattr(event, "locked"):
+    if not isinstance(event, LockDoorEvent):
         return state
     room = state.rooms.get(event.room_id)
     if not room:
@@ -290,7 +311,7 @@ def _apply_lock_door(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_corrupt_echo(state: GameState, event: GameEvent) -> GameState:
     """Apply corrupt echo event."""
-    if not hasattr(event, "npc_id") or not hasattr(event, "new_mode"):
+    if not isinstance(event, CorruptEchoEvent):
         return state
     new_hotel = state.hotel.model_copy(
         update={
@@ -305,10 +326,11 @@ def _apply_corrupt_echo(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_journal_write(state: GameState, event: GameEvent) -> GameState:
     """Apply journal write event."""
-    if not hasattr(event, "entry_id") or not hasattr(event, "author_id"):
+    if not isinstance(event, JournalWriteEvent):
         return state
+    entry_id = JournalId(event.entry_id)
     entry = JournalEntry(
-        entry_id=event.entry_id,
+        entry_id=entry_id,
         author_id=event.author_id,
         content=event.content,
         round_written=event.round_number,
@@ -326,7 +348,7 @@ def _apply_journal_write(state: GameState, event: GameEvent) -> GameState:
             "characters": {**state.characters, event.author_id: new_author},
             "all_journal_entries": {
                 **state.all_journal_entries,
-                event.entry_id: entry,
+                entry_id: entry,
             },
         }
     )
@@ -334,12 +356,13 @@ def _apply_journal_write(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_journal_read(state: GameState, event: GameEvent) -> GameState:
     """Apply journal read event."""
-    if not hasattr(event, "reader_id") or not hasattr(event, "entry_id"):
+    if not isinstance(event, JournalReadEvent):
         return state
     reader = state.characters.get(event.reader_id)
     if not reader:
         return state
-    entry = state.all_journal_entries.get(event.entry_id)
+    entry_id = JournalId(event.entry_id)
+    entry = state.all_journal_entries.get(entry_id)
     if not entry:
         return state
     new_discovered = set(entry.discovered_by)
@@ -367,7 +390,7 @@ def _apply_journal_read(state: GameState, event: GameEvent) -> GameState:
             "characters": {**state.characters, event.reader_id: new_reader},
             "all_journal_entries": {
                 **state.all_journal_entries,
-                event.entry_id: new_entry,
+                entry_id: new_entry,
             },
         }
     )
@@ -375,7 +398,7 @@ def _apply_journal_read(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_revelation(state: GameState, event: GameEvent) -> GameState:
     """Apply revelation event."""
-    if not hasattr(event, "character_id") or not hasattr(event, "lore_fact_id"):
+    if not isinstance(event, RevelationEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -395,7 +418,7 @@ def _apply_revelation(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_tier_crossing(state: GameState, event: GameEvent) -> GameState:
     """Apply tier crossing event."""
-    if not hasattr(event, "character_id") or not hasattr(event, "to_tier"):
+    if not isinstance(event, TierCrossingEvent):
         return state
     char = state.characters.get(event.character_id)
     if not char:
@@ -411,7 +434,9 @@ def _apply_tier_crossing(state: GameState, event: GameEvent) -> GameState:
 
 def _apply_prop_move(state: GameState, event: GameEvent) -> GameState:
     """Apply prop movement (pickup/drop)."""
-    if not hasattr(event, "target_id") or not hasattr(event, "actor_id"):
+    if not isinstance(event, ActionEvent) or event.target_id is None or event.actor_id is None:
+        return state
+    if not isinstance(event, UseEvent):
         return state
     prop = state.props.get(event.target_id)
     if not prop:
@@ -457,7 +482,7 @@ def fold_events(events: tuple[GameEvent, ...], initial_state: GameState | None =
     if state is None:
         # Find session start event to get scenario_id
         session_start = next((e for e in events if e.event_type == EventType.SESSION_START), None)
-        if session_start:
+        if isinstance(session_start, SessionStartEvent):
             state = GameState(
                 session_id=session_start.session_id,
                 scenario_id=session_start.scenario_id,
@@ -483,7 +508,9 @@ def fold_events(events: tuple[GameEvent, ...], initial_state: GameState | None =
 
     for event in events:
         handler = _EVENT_HANDLERS.get(event.event_type)
-        if handler:
+        if event.event_type == EventType.SESSION_START and isinstance(event, SessionStartEvent):
+            state = _apply_session_start(state, event)
+        elif handler:
             state = handler(state, event)
         # Always append event to log for persistence/replay
         state = state.model_copy(update={"event_log": list(state.event_log) + [event]})

@@ -7,26 +7,23 @@ collect intents -> resolve -> narrate -> persist -> publish
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
-
 import logging
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 
 from ..agents.keeper.llm_keeper import LLMKeeper
 from ..agents.keeper.scripted import ScriptedKeeper
-from ..agents.narrator import Narrator, NarratorConfig
-from ..agents.voices import NPCVoices, NPCVoicesConfig
+from ..agents.narrator import Narrator
+from ..agents.voices import NPCVoices
 from ..engine.events import fold_events
-from ..engine.models import CharacterId, NPCId, SessionId
+from ..engine.models import GameEvent, GameState, SessionId
 from ..engine.models.npc import NPC
 from ..engine.models.projections import (
-    NPCProjection,
-    NarratorProjection,
     ProjectionContext,
     ProjectionType,
-    build_npc_projection,
     build_narrator_projection,
+    build_npc_projection,
 )
-from ..engine.projections import build_projection
 from ..engine.persistence import EventStore
 from ..gateway.persistence import SessionStore
 from .intent_collector import collect_intents
@@ -48,9 +45,9 @@ class RoundResult:
     session_id: SessionId
     round_number: int
     events_generated: int
-    narration: NarrationPayload
+    narration: NarrationPayload | None
     success: bool
-    errors: list[str] = None
+    errors: list[str] = dataclass_field(default_factory=list)
 
 
 class RoundLoop:
@@ -129,7 +126,7 @@ class RoundLoop:
                 round_number=round_number,
             )
 
-            all_events = [round_start_event]
+            all_events: list[GameEvent] = [round_start_event]
             state = fold_events((round_start_event,), state)
 
             # 2. COLLECT INTENTS (sync)
@@ -209,9 +206,12 @@ class RoundLoop:
 
             logging.error(logger_error)
 
+            failed_state = locals().get("state")
             return RoundResult(
                 session_id=session_id,
-                round_number=state.round_number if "state" in locals() else 0,
+                round_number=(
+                    failed_state.round_number if isinstance(failed_state, GameState) else 0
+                ),
                 events_generated=0,
                 narration=None,
                 success=False,
@@ -245,7 +245,7 @@ class RoundLoop:
                 round_number=round_number,
             )
 
-            all_events = [round_start_event]
+            all_events: list[GameEvent] = [round_start_event]
             state = fold_events((round_start_event,), state)
 
             # 2. COLLECT INTENTS (async — LLM calls concurrent per character)
@@ -339,16 +339,19 @@ class RoundLoop:
                     voice_results = await asyncio.gather(
                         *(
                             self._voices.respond(
-                                build_npc_projection(state, npc, ProjectionContext(
-                                    projection_type=ProjectionType.NPC,
-                                    recipient_id=npc.npc_id,
-                                    session_id=state.session_id,
-                                    round_number=round_number,
-                                    timestamp=state.timestamp or "",
-                                    include_private_thoughts=False,
-                                    include_hidden_truth=False,
-                                    max_events=10,
-                                )),
+                                build_npc_projection(
+                                    state,
+                                    npc,
+                                    ProjectionContext(
+                                        projection_type=ProjectionType.NPC,
+                                        recipient_id=npc.npc_id,
+                                        session_id=state.session_id,
+                                        round_number=round_number,
+                                        include_private_thoughts=False,
+                                        include_hidden_truth=False,
+                                        max_events=10,
+                                    ),
+                                ),
                                 player_said="",
                                 trace_id=str(round_start_event.trace_id),
                             )
@@ -357,10 +360,11 @@ class RoundLoop:
                         return_exceptions=True,
                     )
                     for npc, result in zip(npc_projections_list, voice_results, strict=True):
-                        if isinstance(result, Exception):
-                            logger.warning(
-                                "NPC voices failed for %s: %s", npc.npc_id, result
-                            )
+                        if isinstance(result, BaseException):
+                            logger.warning("NPC voices failed for %s: %s", npc.npc_id, result)
+                            continue
+                        if not hasattr(result, "npc_id") or not hasattr(result, "dialogue"):
+                            logger.warning("NPC voices returned an invalid result")
                             continue
                         npc_dialogues[result.npc_id] = result.dialogue
 
@@ -371,24 +375,25 @@ class RoundLoop:
             for char_id in state.characters:
                 if char_id in state.npcs:
                     continue
-                narrator_requests.append((
-                    build_narrator_projection(
-                        state,
-                        char_id,
-                        all_events,
-                        ProjectionContext(
-                            projection_type=ProjectionType.NARRATOR,
-                            recipient_id=str(char_id),
-                            session_id=state.session_id,
-                            round_number=round_number,
-                            timestamp=state.timestamp or "",
-                            include_private_thoughts=False,
-                            include_hidden_truth=False,
-                            max_events=50,
+                narrator_requests.append(
+                    (
+                        build_narrator_projection(
+                            state,
+                            char_id,
+                            all_events,
+                            ProjectionContext(
+                                projection_type=ProjectionType.NARRATOR,
+                                recipient_id=str(char_id),
+                                session_id=state.session_id,
+                                round_number=round_number,
+                                include_private_thoughts=False,
+                                include_hidden_truth=False,
+                                max_events=50,
+                            ),
                         ),
-                    ),
-                    str(round_start_event.trace_id),
-                ))
+                        str(round_start_event.trace_id),
+                    )
+                )
 
             if narrator_requests:
                 narrator_results = await asyncio.gather(
@@ -398,14 +403,13 @@ class RoundLoop:
                     ),
                     return_exceptions=True,
                 )
-                narrator_char_ids = [
-                    cid for cid in state.characters if cid not in state.npcs
-                ]
+                narrator_char_ids = [cid for cid in state.characters if cid not in state.npcs]
                 for char_id, result in zip(narrator_char_ids, narrator_results, strict=True):
-                    if isinstance(result, Exception):
-                        logger.warning(
-                            "Narrator failed for %s: %s", char_id, result
-                        )
+                    if isinstance(result, BaseException):
+                        logger.warning("Narrator failed for %s: %s", char_id, result)
+                        continue
+                    if not hasattr(result, "prose"):
+                        logger.warning("Narrator returned an invalid result for %s", char_id)
                         continue
                     narrator_prose[char_id] = result.prose
 
@@ -436,7 +440,7 @@ class RoundLoop:
                 for character_id, prose in zip(
                     character_ids_to_narrate, narration_results, strict=True
                 ):
-                    if isinstance(prose, Exception):
+                    if isinstance(prose, BaseException) or not isinstance(prose, str):
                         # Narration is presentational and must not invalidate an
                         # already-resolved, deterministic state transition.
                         prose = character_narrations[character_id].prose_summary
@@ -510,9 +514,12 @@ class RoundLoop:
 
             logging.error(logger_error)
 
+            failed_state = locals().get("state")
             return RoundResult(
                 session_id=session_id,
-                round_number=state.round_number if "state" in locals() else 0,
+                round_number=(
+                    failed_state.round_number if isinstance(failed_state, GameState) else 0
+                ),
                 events_generated=0,
                 narration=None,
                 success=False,

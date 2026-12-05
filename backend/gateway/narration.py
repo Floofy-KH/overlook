@@ -12,10 +12,32 @@ from datetime import UTC, datetime
 from ..engine.models import (
     CharacterId,
     CharacterSheet,
+    CorruptEchoEvent,
+    ExamineEvent,
+    FalseBeliefFormedEvent,
     GameEvent,
     GameState,
+    IntercomEvent,
+    KnowledgeGainedEvent,
+    LockDoorEvent,
+    MoveEvent,
+    NightAdvanceEvent,
+    PhoneEvent,
     ProjectionContext,
     ProjectionType,
+    ReadJournalEvent,
+    RevelationEvent,
+    RiftEvent,
+    RoundEndEvent,
+    RoundStartEvent,
+    SanityEvent,
+    ShareEvent,
+    ShoutEvent,
+    ShowThingEvent,
+    StormAdvanceEvent,
+    TalkEvent,
+    UseEvent,
+    WhisperEvent,
 )
 from ..engine.models.ids import SessionId
 from ..engine.models.projections import (
@@ -160,101 +182,91 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     event_type = event.event_type.value
 
     # Keep private payloads out of summaries shown to uninvolved characters.
-    if event_type == "talk" and character_id not in {
-        getattr(event, "actor_id", None),
-        getattr(event, "target_id", None),
+    if isinstance(event, TalkEvent) and character_id not in {
+        event.actor_id,
+        event.target_id,
     }:
         return "A private conversation occurred."
-    if event_type in {"phone", "share"} and character_id not in {
-        getattr(event, "actor_id", None),
-        getattr(event, "target_id", None),
+    if isinstance(event, PhoneEvent | ShareEvent) and character_id not in {
+        event.actor_id,
+        event.target_id,
     }:
         return "A private interaction occurred."
-    if event_type in {"whisper", "show_thing"} and character_id != getattr(
-        event, "target_id", None
-    ):
+    if isinstance(event, WhisperEvent | ShowThingEvent) and character_id != event.target_id:
         return "A private event occurred."
 
-    summaries = {
-        "move": lambda e: (
-            f"{_get_actor_name(e, character_id)} moved from {e.from_room} to {e.to_room}"
-        ),
-        "examine": lambda e: (
-            f"{_get_actor_name(e, character_id)} examined {e.target_id}"
-            + (f" and found {len(e.revelations)} clues" if e.revelations else "")
-        ),
-        "talk": lambda e: (
-            (
-                f"You talked to {e.target_id}"
-                if character_id == e.actor_id
-                else "Someone talked to you"
-            )
-            + (f" about {e.topic}" if e.topic else "")
-        ),
-        "shout": lambda e: (
-            f'You shouted: "{e.message}"'
-            if character_id == e.actor_id
-            else f'You heard a shout: "{e.message}"'
-        ),
-        "phone": lambda e: (
-            (
-                f"You called {e.target_id}"
-                if character_id == e.actor_id
-                else "You received a phone call"
-            )
-            + (" [LINE CUT]" if e.line_cut else "")
-        ),
-        "intercom": lambda e: (
-            f'You announced on the intercom ({e.zone_id}): "{e.message}"'
-            if character_id == e.actor_id
-            else f'You heard an intercom announcement: "{e.message}"'
-        ),
-        "share": lambda e: (
-            f"You shared knowledge with {e.target_id}"
-            if character_id == e.actor_id
-            else "Someone shared knowledge with you"
-        ),
-        "use": lambda e: f"{_get_actor_name(e, character_id)} used {e.target_id}: {e.effect}",
-        "read_journal": lambda e: (
-            f"{_get_actor_name(e, character_id)} read journal entry {e.journal_entry_id}"
-        ),
-        "whisper": lambda e: (
-            f'A whisper reached {e.target_id}: "{e.content}"'
-            + (" [TRUE]" if e.is_true else " [FALSE]")
-        ),
-        "show_thing": lambda e: (
-            f"{e.target_id} saw a vision: {e.description}"
-            + (" [REAL]" if e.is_real else " [HALLUCINATION]")
-        ),
-        "lock_door": lambda e: (
-            f"The door to {e.room_id} was {'locked' if e.locked else 'unlocked'}"
-        ),
-        "corrupt_echo": lambda e: (
-            f"NPC {e.npc_id}'s behavior shifted: {e.old_mode} -> {e.new_mode}"
-        ),
-        "revelation": lambda e: f"{e.character_id} learned: {e.lore_fact_id} (Tier {e.tier.value})",
-        "sanity_change": lambda e: f"{e.character_id} sanity changed by {e.delta} ({e.cause})",
-        "rift_change": lambda e: (
-            f"Trust between {e.character_id} and {e.target_id} changed by {e.delta}"
-        ),
-        "storm_advance": lambda e: f"Storm advanced to stage {e.new_stage}: {', '.join(e.effects)}",
-        "night_advance": lambda e: (
-            f"Night {e.new_night} began. Hotel activity reset to {e.hotel_activity_reset}"
-        ),
-        "round_start": lambda e: f"Round {e.round_number} began",
-        "round_end": lambda e: f"Round {e.round_number} ended ({e.actions_processed} actions)",
-        "knowledge_gained": lambda e: (
-            f"{e.character_id} gained knowledge: {e.lore_fact_id} (via {e.source})"
-        ),
-        "false_belief_formed": lambda e: (
-            f"{e.character_id} formed false belief: {e.belief_content}"
-        ),
-    }
-
-    summarizer = summaries.get(event_type)
-    if summarizer:
-        return summarizer(event)
-
+    if isinstance(event, MoveEvent):
+        return (
+            f"{_get_actor_name(event, character_id)} moved from "
+            f"{event.from_room} to {event.to_room}"
+        )
+    if isinstance(event, ExamineEvent):
+        summary = f"{_get_actor_name(event, character_id)} examined {event.target_id}"
+        if event.revelations:
+            summary += f" and found {len(event.revelations)} clues"
+        return summary
+    if isinstance(event, TalkEvent):
+        summary = (
+            f"You talked to {event.target_id}"
+            if character_id == event.actor_id
+            else "Someone talked to you"
+        )
+        return summary + (f" about {event.topic}" if event.topic else "")
+    if isinstance(event, ShoutEvent):
+        if character_id == event.actor_id:
+            return f'You shouted: "{event.message}"'
+        return f'You heard a shout: "{event.message}"'
+    if isinstance(event, PhoneEvent):
+        summary = (
+            f"You called {event.target_id}"
+            if character_id == event.actor_id
+            else "You received a phone call"
+        )
+        return summary + (" [LINE CUT]" if event.line_cut else "")
+    if isinstance(event, IntercomEvent):
+        if character_id == event.actor_id:
+            return f'You announced on the intercom ({event.zone_id}): "{event.message}"'
+        return f'You heard an intercom announcement: "{event.message}"'
+    if isinstance(event, ShareEvent):
+        if character_id == event.actor_id:
+            return f"You shared knowledge with {event.target_id}"
+        return "Someone shared knowledge with you"
+    if isinstance(event, UseEvent):
+        return f"{_get_actor_name(event, character_id)} used {event.target_id}: {event.effect}"
+    if isinstance(event, ReadJournalEvent):
+        return f"{_get_actor_name(event, character_id)} read journal entry {event.journal_entry_id}"
+    if isinstance(event, WhisperEvent):
+        truth = "TRUE" if event.is_true else "FALSE"
+        return f'A whisper reached {event.target_id}: "{event.content}" [{truth}]'
+    if isinstance(event, ShowThingEvent):
+        reality = "REAL" if event.is_real else "HALLUCINATION"
+        return f"{event.target_id} saw a vision: {event.description} [{reality}]"
+    if isinstance(event, LockDoorEvent):
+        status = "locked" if event.locked else "unlocked"
+        return f"The door to {event.room_id} was {status}"
+    if isinstance(event, CorruptEchoEvent):
+        return f"NPC {event.npc_id}'s behavior shifted: {event.old_mode} -> {event.new_mode}"
+    if isinstance(event, RevelationEvent):
+        return f"{event.character_id} learned: {event.lore_fact_id} (Tier {event.tier.value})"
+    if isinstance(event, SanityEvent):
+        return f"{event.character_id} sanity changed by {event.delta} ({event.cause})"
+    if isinstance(event, RiftEvent):
+        return f"Trust between {event.character_id} and {event.target_id} changed by {event.delta}"
+    if isinstance(event, StormAdvanceEvent):
+        effects = ", ".join(event.effects)
+        return f"Storm advanced to stage {event.new_stage}: {effects}"
+    if isinstance(event, NightAdvanceEvent):
+        return (
+            f"Night {event.new_night} began. Hotel activity reset to {event.hotel_activity_reset}"
+        )
+    if isinstance(event, RoundStartEvent):
+        return f"Round {event.round_number} began"
+    if isinstance(event, RoundEndEvent):
+        return f"Round {event.round_number} ended ({event.actions_processed} actions)"
+    if isinstance(event, KnowledgeGainedEvent):
+        return f"{event.character_id} gained knowledge: {event.lore_fact_id} (via {event.source})"
+    if isinstance(event, FalseBeliefFormedEvent):
+        return f"{event.character_id} formed false belief: {event.belief_content}"
     return f"A {event_type.replace('_', ' ')} event occurred."
 
 
@@ -314,7 +326,7 @@ def _generate_keeper_summary(events: list[GameEvent], state: GameState, round_nu
         for e in events
         if e.event_type.value in ("whisper", "show_thing", "lock_door", "corrupt_echo")
     ]
-    revelation_events = [e for e in events if e.event_type.value == "revelation"]
+    revelation_events = [e for e in events if isinstance(e, RevelationEvent)]
     sanity_events = [e for e in events if e.event_type.value == "sanity_change"]
 
     lines = [

@@ -7,6 +7,7 @@ Same projection always yields same ActionDraft (deterministic tiebreaking via ha
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from backend.engine.models import (
     ActionDraft,
@@ -19,6 +20,7 @@ from backend.engine.models import (
     Room,
     RoomId,
     SanityLevel,
+    TrustLevel,
 )
 from backend.engine.projections import CharacterProjection
 
@@ -41,7 +43,7 @@ class ActionContext:
     sanity_level: SanityLevel
     activity_points: int
     rift_levels: dict[CharacterId, RiftLevel]
-    trust_levels: dict[CharacterId, RiftLevel]
+    trust_levels: dict[CharacterId, TrustLevel]
 
     # Environment
     current_room: Room
@@ -111,7 +113,7 @@ def build_action_context(projection: CharacterProjection) -> ActionContext:
     )
 
 
-def _deterministic_choice(options: list, seed: str) -> any:
+def _deterministic_choice(options: list, seed: str) -> Any:
     """Choose deterministically from a list using a hash of the seed."""
     if not options:
         return None

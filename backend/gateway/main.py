@@ -118,9 +118,7 @@ def build_app(
                 for player_id, character_id in state.player_character_map.items()
                 if player_id in joined_player_ids
             } | {
-                player.character_id
-                for player in joined_players
-                if player.character_id is not None
+                player.character_id for player in joined_players if player.character_id is not None
             }
             for cid in state.characters:
                 if cid not in assigned_characters:

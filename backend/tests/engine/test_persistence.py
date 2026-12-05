@@ -23,6 +23,7 @@ from backend.engine.models import (
 )
 from backend.engine.models.events import (
     EventType,
+    GameEvent,
     PlayerJoinedEvent,
     RoundStartEvent,
     SanityEvent,
@@ -427,7 +428,7 @@ class TestSnapshotReplayEquality:
         )
 
         # Build events 1-20
-        all_events = [
+        all_events: list[GameEvent] = [
             SessionStartEvent(
                 session_id=session_id,
                 scenario_id="test",

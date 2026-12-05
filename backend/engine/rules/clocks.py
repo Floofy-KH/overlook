@@ -38,7 +38,7 @@ class StormAdvanceResult:
     old_stage: int
     new_stage: int
     effects: list[str]
-    event: StormAdvanceEvent
+    event: StormAdvanceEvent | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +48,7 @@ class NightAdvanceResult:
     old_night: int
     new_night: int
     hotel_activity_reset: int
-    event: NightAdvanceEvent
+    event: NightAdvanceEvent | None
 
 
 def tick_clocks(

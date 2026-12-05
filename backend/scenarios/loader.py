@@ -364,7 +364,7 @@ def validate_scenario_integrity(scenario: Scenario) -> list[str]:
             errors.append(
                 f"Character {char.character_id} references unknown room {char.location['room_id']}"
             )
-        elif rooms_by_id[char.location["room_id"]].zone_id != char.location["zone_id"]:
+        elif rooms_by_id[RoomId(char.location["room_id"])].zone_id != char.location["zone_id"]:
             errors.append(f"Character {char.character_id} location zone does not match its room")
 
     # Check NPC locations exist
@@ -373,7 +373,7 @@ def validate_scenario_integrity(scenario: Scenario) -> list[str]:
             errors.append(f"NPC {npc.npc_id} references unknown zone {npc.location['zone_id']}")
         if npc.location["room_id"] not in room_ids:
             errors.append(f"NPC {npc.npc_id} references unknown room {npc.location['room_id']}")
-        elif rooms_by_id[npc.location["room_id"]].zone_id != npc.location["zone_id"]:
+        elif rooms_by_id[RoomId(npc.location["room_id"])].zone_id != npc.location["zone_id"]:
             errors.append(f"NPC {npc.npc_id} location zone does not match its room")
 
     # Check lore fact prerequisites exist

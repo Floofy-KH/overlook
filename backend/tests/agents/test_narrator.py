@@ -15,11 +15,18 @@ import time
 
 import pytest
 
-from backend.agents.client import LLMCallResult
-from backend.agents.narrator import EntityScanResult, Narrator, NarrationDraft, NarratorConfig
-from backend.engine.models import SessionId, new_character_id, new_npc_id, new_session_id, new_trace_id
+from backend.agents.client import LLMCallResult, OpenRouterClient
+from backend.agents.narrator import NarrationDraft, Narrator, NarratorConfig
+from backend.engine.models import (
+    PlayerId,
+    RoomId,
+    ZoneId,
+    new_character_id,
+    new_session_id,
+    new_trace_id,
+)
 from backend.engine.models.events import RoundStartEvent
-from backend.engine.models.projections import NarratorProjection
+from backend.engine.models.projections import NarratorProjection, ProjectionType
 from backend.engine.models.state import CharacterSheet, Location, Room, RoomCondition, Zone
 
 
@@ -32,20 +39,20 @@ def make_narrator_projection(
     char_id = new_character_id()
     session_id = new_session_id()
     room = Room(
-        room_id="lobby",
-        zone_id="ground_floor",
+        room_id=RoomId("lobby"),
+        zone_id=ZoneId("ground_floor"),
         name="Lobby",
         description="A dim lobby with a brass desk bell.",
         condition=RoomCondition.PRISTINE,
     )
     zone = Zone(
-        zone_id="ground_floor",
+        zone_id=ZoneId("ground_floor"),
         name="Ground Floor",
         description="The hotel's lobby level.",
-        room_ids=["lobby"],
+        room_ids=[RoomId("lobby")],
     )
     return NarratorProjection(
-        projection_type="narrator",
+        projection_type=ProjectionType.NARRATOR,
         recipient_id=str(char_id),
         session_id=session_id,
         round_number=1,
@@ -53,10 +60,10 @@ def make_narrator_projection(
         target_character_id=char_id,
         target_character=CharacterSheet(
             character_id=char_id,
-            player_id=new_character_id(),
+            player_id=PlayerId(str(new_character_id())),
             name=target_name,
             archetype="player",
-            location=Location(room_id="lobby", zone_id="ground_floor"),
+            location=Location(room_id=RoomId("lobby"), zone_id=ZoneId("ground_floor")),
         ),
         room=room,
         zone=zone,
@@ -64,12 +71,11 @@ def make_narrator_projection(
         period_details=["rotary phone", "guest ledger", "polaroid camera"],
         narrative_style="slow dread",
         events_to_narrate=events or [],
-        allowed_entity_names=allowed_entities or ["Sarah", "Lobby", "brass desk bell"],
         sensory_details=sensory or {"sound": ["a distant thud"], "sight": ["flickering light"]},
     )
 
 
-class _FakeClient:
+class _FakeClient(OpenRouterClient):
     def __init__(self, responses: list[str]):
         self._responses = list(responses)
         self.call_count = 0
@@ -120,10 +126,12 @@ async def test_narrator_narrates_events():
 @pytest.mark.asyncio
 async def test_entity_scan_rejects_unknown_entity():
     """Prose mentioning an entity not in allowed_entity_names is rejected and retried."""
-    client = _FakeClient([
-        "The ghost of Margaret appears in the hallway.",  # "Margaret" not allowed
-        "The lobby hums with quiet tension.",  # clean
-    ])
+    client = _FakeClient(
+        [
+            "The ghost of Margaret appears in the hallway.",  # "Margaret" not allowed
+            "The lobby hums with quiet tension.",  # clean
+        ]
+    )
     narrator = Narrator(client=client, config=NarratorConfig(max_retries=3))
     proj = make_narrator_projection(allowed_entities=["Sarah", "Lobby", "brass desk bell"])
 
@@ -136,11 +144,13 @@ async def test_entity_scan_rejects_unknown_entity():
 @pytest.mark.asyncio
 async def test_entity_scan_exhausts_retries():
     """All responses violate entity scan -> raises."""
-    client = _FakeClient([
-        "Margaret appears.",
-        "Margaret walks in.",
-        "Margaret speaks.",
-    ])
+    client = _FakeClient(
+        [
+            "Margaret appears.",
+            "Margaret walks in.",
+            "Margaret speaks.",
+        ]
+    )
     narrator = Narrator(client=client, config=NarratorConfig(max_retries=3))
     proj = make_narrator_projection(allowed_entities=["Sarah", "Lobby"])
 
@@ -154,6 +164,7 @@ async def test_entity_scan_exhausts_retries():
 @pytest.mark.asyncio
 async def test_narrator_concurrent_does_not_serialize():
     """Multiple narrations run concurrently."""
+
     async def slow_completion(*args, **kwargs):
         await asyncio.sleep(0.1)
         return LLMCallResult(
@@ -169,7 +180,7 @@ async def test_narrator_concurrent_does_not_serialize():
             attempts=1,
         )
 
-    class _SlowClient:
+    class _SlowClient(OpenRouterClient):
         async def chat_completion(self, *a, **k):
             return await slow_completion(*a, **k)
 
@@ -178,7 +189,7 @@ async def test_narrator_concurrent_does_not_serialize():
 
     narrator = Narrator(client=_SlowClient())
     proj = make_narrator_projection()
-    requests = [(proj, None)] * 3
+    requests: list[tuple[NarratorProjection, str | None]] = [(proj, None)] * 3
 
     start = time.monotonic()
     results = await narrator.narrate_concurrent(requests)

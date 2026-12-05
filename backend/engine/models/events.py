@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from .ids import (
     CharacterId,
     EventId,
+    JournalId,
     LoreFactId,
     NPCId,
     PlayerId,
@@ -91,7 +92,7 @@ class BaseEvent(BaseModel):
     """Base class for all events."""
 
     event_id: EventId = Field(default_factory=new_event_id)
-    event_type: EventType
+    event_type: Any
     session_id: SessionId
     trace_id: TraceId = Field(default_factory=new_trace_id)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -110,9 +111,9 @@ class BaseEvent(BaseModel):
 class ActionEvent(BaseEvent):
     """Base class for player action events."""
 
-    event_type: Literal[EventType.ACTION] = EventType.ACTION
-    action_type: str
-    target_id: str | None = None  # Room, Prop, Character, etc.
+    event_type: Any = EventType.ACTION
+    action_type: Any
+    target_id: Any = None  # Room, Prop, Character, etc.
     elaboration: str = ""  # Free-text elaboration from player
     success: bool = True
     error_message: str | None = None
@@ -133,7 +134,7 @@ class ExamineEvent(ActionEvent):
 
     event_type: Literal[EventType.EXAMINE] = EventType.EXAMINE
     action_type: Literal["examine"] = "examine"
-    target_id: PropId | RoomId
+    target_id: PropId | RoomId = Field(...)
     revelations: list[LoreFactId] = Field(default_factory=list)  # Lore facts revealed
 
 
@@ -142,7 +143,7 @@ class TalkEvent(ActionEvent):
 
     event_type: Literal[EventType.TALK] = EventType.TALK
     action_type: Literal["talk"] = "talk"
-    target_id: CharacterId  # Target character
+    target_id: CharacterId = Field(...)  # Target character
     topic: str = ""
     knowledge_shared: list[LoreFactId] = Field(default_factory=list)
 
@@ -161,7 +162,7 @@ class PhoneEvent(ActionEvent):
 
     event_type: Literal[EventType.PHONE] = EventType.PHONE
     action_type: Literal["phone"] = "phone"
-    target_id: CharacterId
+    target_id: CharacterId = Field(...)
     message: str
     line_cut: bool = False  # Hotel may cut the line
 
@@ -182,7 +183,7 @@ class UseEvent(ActionEvent):
 
     event_type: Literal[EventType.USE] = EventType.USE
     action_type: Literal["use"] = "use"
-    target_id: PropId
+    target_id: PropId = Field(...)
     effect: str = ""
 
 
@@ -191,7 +192,7 @@ class ShareEvent(ActionEvent):
 
     event_type: Literal[EventType.SHARE] = EventType.SHARE
     action_type: Literal["share"] = "share"
-    target_id: CharacterId
+    target_id: CharacterId = Field(...)
     lore_fact_ids: list[LoreFactId] = Field(default_factory=list)
     believed_by_target: bool = True  # Target may disbelieve
 
@@ -201,7 +202,7 @@ class ReadJournalEvent(ActionEvent):
 
     event_type: Literal[EventType.READ_JOURNAL] = EventType.READ_JOURNAL
     action_type: Literal["read_journal"] = "read_journal"
-    journal_entry_id: str
+    journal_entry_id: JournalId
     author_id: CharacterId
     knowledge_gained: list[LoreFactId] = Field(default_factory=list)
     false_beliefs_gained: list[str] = Field(default_factory=list)
@@ -255,7 +256,7 @@ class RiftEvent(BaseEvent):
 
     event_type: Literal[EventType.RIFT_CHANGE] = EventType.RIFT_CHANGE
     character_id: CharacterId  # Character whose trust changed
-    target_id: CharacterId  # Character they trust/distrust
+    target_id: CharacterId = Field(...)
     delta: int  # Negative = trust lost (rift increased)
     current_rift: int
     cause: str
@@ -266,7 +267,7 @@ class TrustChangeEvent(BaseEvent):
 
     event_type: Literal[EventType.TRUST_CHANGE] = EventType.TRUST_CHANGE
     character_id: CharacterId
-    target_id: CharacterId
+    target_id: CharacterId = Field(...)
     delta: int
     current_trust: int
     cause: str
@@ -280,9 +281,9 @@ class TrustChangeEvent(BaseEvent):
 class HotelActionEvent(BaseEvent):
     """Base class for hotel actor actions."""
 
-    event_type: Literal[EventType.HOTEL_ACTION] = EventType.HOTEL_ACTION
+    event_type: Any = EventType.HOTEL_ACTION
     actor_id: CharacterId | None = None  # Hotel has no character ID
-    hotel_action_type: str
+    hotel_action_type: Any
     activity_points_spent: int
     remaining_activity_points: int
 
@@ -292,7 +293,7 @@ class WhisperEvent(HotelActionEvent):
 
     event_type: Literal[EventType.WHISPER] = EventType.WHISPER
     hotel_action_type: Literal["whisper"] = "whisper"
-    target_id: CharacterId
+    target_id: CharacterId = Field(...)
     content: str
     is_true: bool  # Whether the whisper contains truth or deception
     related_lore_fact: LoreFactId | None = None
@@ -303,7 +304,7 @@ class ShowThingEvent(HotelActionEvent):
 
     event_type: Literal[EventType.SHOW_THING] = EventType.SHOW_THING
     hotel_action_type: Literal["show_thing"] = "show_thing"
-    target_id: CharacterId
+    target_id: CharacterId = Field(...)
     description: str
     is_real: bool  # Whether it's a real phenomenon or pure hallucination
     sanity_impact: int = 0
@@ -394,7 +395,7 @@ class JournalWriteEvent(BaseEvent):
 
     event_type: Literal[EventType.JOURNAL_WRITE] = EventType.JOURNAL_WRITE
     author_id: CharacterId
-    entry_id: str
+    entry_id: JournalId
     content: str
     location: RoomId
     is_private: bool = True
@@ -405,7 +406,7 @@ class JournalReadEvent(BaseEvent):
 
     event_type: Literal[EventType.JOURNAL_READ] = EventType.JOURNAL_READ
     reader_id: CharacterId
-    entry_id: str
+    entry_id: JournalId
     author_id: CharacterId
     knowledge_gained: list[LoreFactId] = Field(default_factory=list)
     false_beliefs_gained: list[str] = Field(default_factory=list)
@@ -416,7 +417,7 @@ class JournalDiscoveredEvent(BaseEvent):
 
     event_type: Literal[EventType.JOURNAL_DISCOVERED] = EventType.JOURNAL_DISCOVERED
     discoverer_id: CharacterId
-    entry_id: str
+    entry_id: JournalId
     author_id: CharacterId
     location: RoomId
 
@@ -497,14 +498,14 @@ class RoundStartEvent(BaseEvent):
     """Round begins."""
 
     event_type: Literal[EventType.ROUND_START] = EventType.ROUND_START
-    round_number: int
+    round_number: int = Field(...)
 
 
 class RoundEndEvent(BaseEvent):
     """Round ends."""
 
     event_type: Literal[EventType.ROUND_END] = EventType.ROUND_END
-    round_number: int
+    round_number: int = Field(...)
     actions_processed: int
 
 

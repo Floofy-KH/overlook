@@ -6,6 +6,6 @@ is scanned by an entity-scan guard that rejects entity names not present in
 state. Never mutates game state.
 """
 
-from .narrator import Narrator, NarrationDraft, EntityScanResult, NarratorConfig
+from .narrator import EntityScanResult, NarrationDraft, Narrator, NarratorConfig
 
 __all__ = ["Narrator", "NarrationDraft", "EntityScanResult", "NarratorConfig"]

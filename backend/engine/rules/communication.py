@@ -13,6 +13,8 @@ from ..models import (
     CharacterId,
     CharacterSheet,
     GameState,
+    JournalId,
+    LoreFactId,
     LoreTier,
     PropType,
     Room,
@@ -40,7 +42,7 @@ class CommunicationResult:
 
     events: list
     witnesses: list[CharacterId]
-    knowledge_transferred: list[str]
+    knowledge_transferred: list[LoreFactId]
     degraded: bool
     degraded_reason: str | None = None
 
@@ -69,7 +71,7 @@ def resolve_communication(
     elif channel == "intercom":
         return _resolve_intercom(state, actor, ZoneId(target_id), message, round_number, **kwargs)
     elif channel == "journal":
-        return _resolve_journal_read(state, actor, target_id, round_number, **kwargs)
+        return _resolve_journal_read(state, actor, JournalId(target_id), round_number, **kwargs)
     elif channel == "share":
         return _resolve_share(
             state,
@@ -168,7 +170,7 @@ def _resolve_talk(
     return CommunicationResult(
         events=events,
         witnesses=[target_id],
-        knowledge_transferred=knowledge_transferred,
+        knowledge_transferred=[LoreFactId(fact_id) for fact_id in knowledge_transferred],
         degraded=False,
     )
 
@@ -242,7 +244,7 @@ def _resolve_shout(
     return CommunicationResult(
         events=events,
         witnesses=witnesses,
-        knowledge_transferred=knowledge_transferred,
+        knowledge_transferred=[LoreFactId(fact_id) for fact_id in knowledge_transferred],
         degraded=degraded,
         degraded_reason=degraded_reason,
     )
@@ -351,7 +353,7 @@ def _resolve_phone(
     return CommunicationResult(
         events=events,
         witnesses=witnesses,
-        knowledge_transferred=knowledge_transferred,
+        knowledge_transferred=[LoreFactId(fact_id) for fact_id in knowledge_transferred],
         degraded=state.storm.current_stage >= 1,
         degraded_reason="storm_static" if state.storm.current_stage >= 1 else None,
     )
@@ -485,7 +487,7 @@ def _resolve_share(
             to_id=target_id,
             trace_id=new_trace_id(),
             round_number=round_number,
-            lore_fact_ids=known_facts,
+            lore_fact_ids=[LoreFactId(fact_id) for fact_id in known_facts],
             believed=True,
         )
         events.append(ks_event)
@@ -497,7 +499,7 @@ def _resolve_share(
                 character_id=target_id,
                 trace_id=new_trace_id(),
                 round_number=round_number,
-                lore_fact_id=fact_id,
+                lore_fact_id=LoreFactId(fact_id),
                 source="share",
                 tier=LoreTier.TIER_0,
             )
@@ -536,7 +538,7 @@ def _resolve_share(
     return CommunicationResult(
         events=events,
         witnesses=[target_id],
-        knowledge_transferred=knowledge_transferred,
+        knowledge_transferred=[LoreFactId(fact_id) for fact_id in knowledge_transferred],
         degraded=not target_believes,
         degraded_reason="disbelief" if not target_believes else None,
     )
@@ -545,7 +547,7 @@ def _resolve_share(
 def _resolve_journal_read(
     state: GameState,
     actor: CharacterSheet,
-    entry_id: str,
+    entry_id: JournalId,
     round_number: int,
     **kwargs,
 ) -> CommunicationResult:
@@ -570,9 +572,6 @@ def _resolve_journal_read(
         author_id=entry.author_id,
         knowledge_gained=knowledge_gained,
         false_beliefs_gained=false_beliefs_gained,
-        action_type="read_journal",
-        target_id=entry_id,
-        elaboration=f"Read journal entry by {entry.author_id}",
     )
     events.append(read_event)
 
@@ -604,7 +603,7 @@ def _resolve_journal_read(
     return CommunicationResult(
         events=events,
         witnesses=[actor.character_id],
-        knowledge_transferred=knowledge_gained,
+        knowledge_transferred=list(knowledge_gained),
         degraded=False,
     )
 

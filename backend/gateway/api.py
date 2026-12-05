@@ -135,7 +135,7 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
             keeper=keeper,
             player_intents=character_intents,
         )
-        if not result.success:
+        if not result.success or result.narration is None:
             raise HTTPException(status_code=502, detail=result.errors)
 
         return {

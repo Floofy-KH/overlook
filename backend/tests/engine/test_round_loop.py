@@ -8,10 +8,13 @@ from pathlib import Path
 import pytest
 
 from backend.engine.models import (
+    CharacterId,
     CharacterSheet,
+    ClockTickEvent,
     GameState,
     Hazard,
     Location,
+    LoreFactId,
     Prop,
     PropType,
     Room,
@@ -143,7 +146,7 @@ def test_setup():
             name="Old Diary",
             description="A dusty diary",
             prop_type=PropType.DIARY,
-            lore_fact_ids=["lore_fact_1"],
+            lore_fact_ids=[LoreFactId("lore_fact_1")],
         )
         room1.prop_ids.append(prop_id)
 
@@ -410,8 +413,8 @@ class TestNarration:
 
         assert _filter_witnessed_events([talk], char1_id) == [talk]
         assert _filter_witnessed_events([talk], char2_id) == [talk]
-        assert _filter_witnessed_events([talk], "unrelated") == []
-        assert "the ledger" not in _summarize_event(talk, "unrelated")
+        assert _filter_witnessed_events([talk], CharacterId("unrelated")) == []
+        assert "the ledger" not in _summarize_event(talk, CharacterId("unrelated"))
         assert _summarize_event(talk, char2_id) == "Someone talked to you about the ledger"
 
     def test_event_summaries_are_strings(self, test_setup):
@@ -482,6 +485,7 @@ class TestRoundLoop:
         result = RoundLoop(session_store=session_store).run_round(session_id)
 
         assert result.success
+        assert result.narration is not None
         assert (
             result.narration.character_narrations[char1_id].projection["current_room"]
             == destination.name
@@ -489,7 +493,7 @@ class TestRoundLoop:
         storm_ticks = [
             event
             for event in result.narration.events
-            if event.event_type.value == "clock_tick" and event.clock_name == "storm"
+            if isinstance(event, ClockTickEvent) and event.clock_name == "storm"
         ]
         assert len(storm_ticks) == 1
         assert session_store.get_event_store().load_latest_snapshot(session_id)[1] == 0

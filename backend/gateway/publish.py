@@ -139,7 +139,8 @@ class WebSocketManager:
 
         if not coros:
             return []
-        return await asyncio.gather(*coros, return_exceptions=True)
+        results = await asyncio.gather(*coros, return_exceptions=True)
+        return [result if isinstance(result, bool) else False for result in results]
 
 
 # Global instance used by the gateway round loop

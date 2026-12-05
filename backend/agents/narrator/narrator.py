@@ -10,15 +10,14 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
 from backend.agents.client import LLMCallResult, OpenRouterClient
-from backend.engine.models import CharacterId, new_trace_id
-from backend.engine.models.projections import NarratorProjection
 from backend.agents.projections.narrator_prompt import (
     build_narrator_system_prompt,
     build_narrator_user_prompt,
 )
+from backend.engine.models import CharacterId, new_trace_id
+from backend.engine.models.projections import NarratorProjection
 
 logger = logging.getLogger("nightshift.agents.narrator.narrator")
 
@@ -130,7 +129,7 @@ class Narrator:
             ev_str = str(ev)
             allowed.add(ev_str)
             # Common entity fields on events
-            for field in (
+            for attribute in (
                 "actor_id",
                 "target_id",
                 "character_id",
@@ -140,7 +139,7 @@ class Narrator:
                 "from_room",
                 "to_room",
             ):
-                val = getattr(ev, field, None)
+                val = getattr(ev, attribute, None)
                 if val:
                     allowed.add(str(val))
 
@@ -245,6 +244,11 @@ class Narrator:
         """
         trace_id = trace_id or new_trace_id()
         target_id = narrator_projection.target_character_id
+
+        if narrator_projection.target_character is None:
+            raise ValueError("Narrator projection is missing its target character")
+        if narrator_projection.room is None or narrator_projection.zone is None:
+            raise ValueError("Narrator projection is missing its location context")
 
         system_prompt = build_narrator_system_prompt(narrator_projection)
         user_prompt = build_narrator_user_prompt(narrator_projection)
@@ -364,16 +368,13 @@ class Narrator:
         import asyncio
 
         results = await asyncio.gather(
-            *(
-                self.narrate(narrator_proj, trace_id)
-                for narrator_proj, trace_id in requests
-            ),
+            *(self.narrate(narrator_proj, trace_id) for narrator_proj, trace_id in requests),
             return_exceptions=True,
         )
 
         drafts: list[NarrationDraft] = []
         for result in results:
-            if isinstance(result, Exception):
+            if isinstance(result, BaseException):
                 logger.error("Narrator concurrent request failed: %s", result)
             else:
                 drafts.append(result)

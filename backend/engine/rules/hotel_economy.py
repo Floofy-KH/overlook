@@ -156,7 +156,7 @@ def get_hotel_activity_for_zone(state: GameState, zone_id: ZoneId) -> int:
 def calculate_action_cost(
     action_type: ActionType,
     state: GameState,
-    actor: CharacterSheet,
+    actor: CharacterSheet | None,
     target_zone: ZoneId | None = None,
 ) -> int:
     """
@@ -202,6 +202,8 @@ def apply_player_action_hotel_gain(
 ) -> HotelActivityChangeEvent | None:
     """Apply hotel activity gain from player action and return event."""
     gain = calculate_action_cost(action_type, state, actor)
+    if actor is None:
+        return None
     if gain > 0:
         zone_id = actor.location.zone_id
         current_zone_activity = state.hotel.activity_level_by_zone.get(zone_id, 0)
@@ -255,7 +257,7 @@ def update_tension(
 
 def select_hotel_target(
     state: GameState,
-    exclude_ids: list[CharacterId] = None,
+    exclude_ids: list[CharacterId] | None = None,
 ) -> CharacterId | None:
     """
     Select a target for hotel action based on tension pacing.

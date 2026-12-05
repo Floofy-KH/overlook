@@ -16,7 +16,7 @@ type View = "lobby" | "player" | "console";
 export function App() {
   const [view, setView] = useState<View>("lobby");
   const [sessionsList, setSessionsList] = useState<SessionSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState(false);
@@ -26,24 +26,29 @@ export function App() {
   const [characterId, setCharacterId] = useState<CharacterId | null>(null);
   const [openingScene, setOpeningScene] = useState("");
 
-  const loadSessions = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await sessions.list();
-      setSessionsList(list);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load sessions. Is the backend running?",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadSessions();
-  }, [loadSessions]);
+    let cancelled = false;
+
+    const loadSessions = async () => {
+      try {
+        const list = await sessions.list();
+        if (!cancelled) setSessionsList(list);
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load sessions. Is the backend running?",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void loadSessions();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleCreate = useCallback(async () => {
     setError(null);

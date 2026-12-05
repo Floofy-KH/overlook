@@ -180,6 +180,7 @@ class TestM1FullPlaythrough:
         for round_num in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
+            assert result.narration is not None
 
             # Check that both PCs generated action events
             action_events = [
@@ -411,6 +412,7 @@ class TestM1FullPlaythrough:
         for round_num in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
+            assert result.narration is not None
 
             current_state = session_store.load_game_state(session_id)
 
@@ -626,6 +628,7 @@ class TestM1FullPlaythrough:
         for _ in range(1, 21):
             result = round_loop.run_round(session_id)
             assert result.success
+            assert result.narration is not None
 
             current_state = session_store.load_game_state(session_id)
 
