@@ -20,6 +20,15 @@ structured errors → bounded retry.
 - LLM: OpenRouter through one thin async wrapper (retries, cost/token/trace accounting).
 - Tooling: uv, pytest, Ruff, Pyright, and frontend ESLint/TypeScript.
 
+## GitHub access
+- Use the `gh` GitHub CLI for GitHub operations. Authenticate commands with the
+  token in `GITHUB_ACCESS_KEY`, for example:
+  `GH_TOKEN="$GITHUB_ACCESS_KEY" gh <command>` (`gh` recognizes `GH_TOKEN`).
+- Never print, log, commit, or otherwise expose the token. Do not copy it into
+  files or command arguments other than the environment variable assignment.
+- When a GitHub operation needs the user's email, use `git config user.email`;
+  it matches the email address on the user's GitHub account.
+
 ## Hard rules (violating any of these is a bug even if tests pass)
 1. `backend/engine/` is PURE: no framework imports, no I/O, no LLM calls.
    If engine code imports FastAPI or opens a socket, stop.
