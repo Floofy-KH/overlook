@@ -89,6 +89,7 @@ class _FakeClient(OpenRouterClient):
         self.call_count += 1
         self.last_messages = args[0] if args else []
         self.last_kwargs = kwargs
+        finish_reason = "length" if content is None else "stop"
         return LLMCallResult(
             content=cast(str, content),
             model="test",
@@ -98,7 +99,7 @@ class _FakeClient(OpenRouterClient):
             total_tokens=5 + (len(content.split()) if isinstance(content, str) else 0),
             cost_usd=0.001,
             latency_ms=10.0,
-            finish_reason="stop",
+            finish_reason=finish_reason,
             attempts=1,
             raw_response={
                 "id": f"generation-{self.call_count}",
@@ -129,6 +130,7 @@ async def test_narrator_narrates_events():
     assert draft.prose == "The lobby hums with quiet tension as the bell flickers."
     assert draft.target_character_id == proj.target_character_id
     assert narrator.stats["calls"] == 1
+    assert client.last_kwargs["reasoning"] == {"enabled": False}
 
 
 @pytest.mark.asyncio
@@ -163,18 +165,24 @@ async def test_narrator_logs_attempt_outcomes_without_logging_prose(caplog):
     assert "Across the hall, Margaret appears." not in caplog.text
     assert "response_chars=" in caplog.text
     assert "cost_usd=" in caplog.text
+    assert "request_max_tokens=500" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_narrator_retries_null_content_as_empty_output():
+async def test_narrator_does_not_retry_empty_truncated_output(caplog):
+    caplog.set_level(logging.WARNING, logger="nightshift.agents.narrator.narrator")
     client = _FakeClient([None, "The lobby is quiet."])
     narrator = Narrator(client=client, config=NarratorConfig(max_retries=2))
 
     draft = await narrator.narrate(make_narrator_projection())
 
-    assert draft.prose == "The lobby is quiet."
-    assert draft.attempts == 2
-    assert client.call_count == 2
+    assert draft.prose == ""
+    assert draft.attempts == 1
+    assert client.call_count == 1
+    assert "outcome=truncated" in caplog.text
+    assert "request_chars=" in caplog.text
+    assert "max_tokens=500" in caplog.text
+    assert "response_chars=0" in caplog.text
 
 
 @pytest.mark.asyncio

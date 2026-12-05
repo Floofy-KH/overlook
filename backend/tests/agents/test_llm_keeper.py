@@ -123,6 +123,7 @@ class _FakeClient(OpenRouterClient):
         max_tokens: int | None = None,
         response_format: dict[str, Any] | None = None,
         call_type: str = "llm",
+        reasoning: dict[str, Any] | None = None,
     ) -> LLMCallResult:
         response = (
             self.responses[self.call_count]

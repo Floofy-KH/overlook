@@ -106,6 +106,7 @@ class OpenRouterClient:
         result: LLMCallResult,
         error: str | None = None,
         call_type: str = "llm",
+        max_tokens: int | None = None,
     ) -> None:
         """Append a JSON-lines log entry for observability."""
         entry = {
@@ -121,6 +122,7 @@ class OpenRouterClient:
             )
             if isinstance(prompt, list)
             else len(str(prompt)),
+            "request_max_tokens": max_tokens,
             "prompt_tokens": result.prompt_tokens,
             "completion_tokens": result.completion_tokens,
             "total_tokens": result.total_tokens,
@@ -134,6 +136,7 @@ class OpenRouterClient:
             "provider_model": result.raw_response.get("model"),
             "response_content_type": self._response_content_type(result.raw_response),
             "response_content_chars": self._response_content_chars(result.raw_response),
+            "response_reasoning_chars": self._response_reasoning_chars(result.raw_response),
             "response_refusal": self._response_has_refusal(result.raw_response),
             "response_tool_calls": self._response_has_tool_calls(result.raw_response),
             "response_usage_details": self._response_usage_details(result.raw_response),
@@ -157,6 +160,11 @@ class OpenRouterClient:
     def _response_content_chars(cls, response: dict[str, Any]) -> int:
         content = cls._response_message(response).get("content")
         return len(content) if isinstance(content, str) else 0
+
+    @classmethod
+    def _response_reasoning_chars(cls, response: dict[str, Any]) -> int:
+        reasoning = cls._response_message(response).get("reasoning")
+        return len(reasoning) if isinstance(reasoning, str) else 0
 
     @classmethod
     def _response_has_refusal(cls, response: dict[str, Any]) -> bool:
@@ -227,6 +235,7 @@ class OpenRouterClient:
         max_tokens: int | None = None,
         response_format: dict[str, Any] | None = None,
         call_type: str = "llm",
+        reasoning: dict[str, Any] | None = None,
     ) -> LLMCallResult:
         """
         Send a chat completion request to OpenRouter.
@@ -242,6 +251,8 @@ class OpenRouterClient:
         }
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
+        if reasoning is not None:
+            payload["reasoning"] = reasoning
         if response_format is not None:
             payload["response_format"] = response_format
 
@@ -259,13 +270,16 @@ class OpenRouterClient:
                     if attempt < self.config.max_retries:
                         logger.warning(
                             "llm_provider_retry trace=%s call_type=%s model=%s "
-                            "attempt=%d/%d status=%d delay_seconds=%.1f",
+                            "attempt=%d/%d status=%d request_chars=%d max_tokens=%s "
+                            "delay_seconds=%.1f",
                             trace_id,
                             call_type,
                             model,
                             attempt,
                             self.config.max_retries,
                             response.status_code,
+                            sum(len(str(message.get("content", ""))) for message in messages),
+                            max_tokens,
                             delay,
                         )
                         await _async_sleep(delay)
@@ -300,11 +314,30 @@ class OpenRouterClient:
                 self._total_tokens += result.total_tokens
                 self._total_cost_usd += result.cost_usd
 
-                self._log_call(trace_id, model, messages, result, call_type=call_type)
+                self._log_call(
+                    trace_id,
+                    model,
+                    messages,
+                    result,
+                    call_type=call_type,
+                    max_tokens=max_tokens,
+                )
                 return result
 
             except httpx.HTTPStatusError as e:
                 last_error = f"HTTP {e.response.status_code}: {str(e)[:200]}"
+                logger.warning(
+                    "llm_provider_rejected trace=%s call_type=%s model=%s "
+                    "attempt=%d/%d status=%d request_chars=%d max_tokens=%s",
+                    trace_id,
+                    call_type,
+                    model,
+                    attempt,
+                    self.config.max_retries,
+                    e.response.status_code,
+                    sum(len(str(message.get("content", ""))) for message in messages),
+                    max_tokens,
+                )
                 if attempt < self.config.max_retries and e.response.status_code in (
                     429,
                     500,
@@ -314,13 +347,16 @@ class OpenRouterClient:
                 ):
                     logger.warning(
                         "llm_provider_retry trace=%s call_type=%s model=%s "
-                        "attempt=%d/%d status=%d delay_seconds=%.1f",
+                        "attempt=%d/%d status=%d request_chars=%d max_tokens=%s "
+                        "delay_seconds=%.1f",
                         trace_id,
                         call_type,
                         model,
                         attempt,
                         self.config.max_retries,
                         e.response.status_code,
+                        sum(len(str(message.get("content", ""))) for message in messages),
+                        max_tokens,
                         delay,
                     )
                     await _async_sleep(delay)
@@ -332,13 +368,16 @@ class OpenRouterClient:
                 if attempt < self.config.max_retries:
                     logger.warning(
                         "llm_provider_retry trace=%s call_type=%s model=%s "
-                        "attempt=%d/%d error=%s delay_seconds=%.1f",
+                        "attempt=%d/%d error=%s request_chars=%d max_tokens=%s "
+                        "delay_seconds=%.1f",
                         trace_id,
                         call_type,
                         model,
                         attempt,
                         self.config.max_retries,
                         type(e).__name__,
+                        sum(len(str(message.get("content", ""))) for message in messages),
+                        max_tokens,
                         delay,
                     )
                     await _async_sleep(delay)

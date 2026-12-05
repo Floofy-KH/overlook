@@ -44,7 +44,10 @@ async def test_chat_completion_exposes_provider_truncation_reason():
 async def test_chat_completion_logs_safe_diagnostics_and_generation_id(caplog):
     caplog.set_level(logging.INFO, logger="nightshift.agents.client")
 
+    sent_payload: dict = {}
+
     def handler(request: httpx.Request) -> httpx.Response:
+        sent_payload.update(json.loads(request.content))
         return httpx.Response(
             200,
             json={
@@ -52,7 +55,10 @@ async def test_chat_completion_logs_safe_diagnostics_and_generation_id(caplog):
                 "model": "provider/model",
                 "choices": [
                     {
-                        "message": {"content": "private response prose"},
+                        "message": {
+                            "content": "private response prose",
+                            "reasoning": "private hidden reasoning",
+                        },
                         "finish_reason": "stop",
                     }
                 ],
@@ -76,6 +82,8 @@ async def test_chat_completion_logs_safe_diagnostics_and_generation_id(caplog):
             [{"role": "user", "content": "private prompt content"}],
             trace_id="trace-test",
             call_type="narrator",
+            max_tokens=500,
+            reasoning={"enabled": False},
         )
     finally:
         await client.close()
@@ -89,9 +97,44 @@ async def test_chat_completion_logs_safe_diagnostics_and_generation_id(caplog):
     assert entry["completion_tokens"] == 3
     assert entry["cost_usd"] == 0.001
     assert entry["response_content_chars"] == len("private response prose")
+    assert entry["response_reasoning_chars"] == len("private hidden reasoning")
     assert entry["response_usage_details"]["completion_tokens_details"] == {"reasoning_tokens": 1}
+    assert entry["request_max_tokens"] == 500
+    assert sent_payload["max_tokens"] == 500
+    assert sent_payload["reasoning"] == {"enabled": False}
     assert "private prompt content" not in caplog.text
     assert "private response prose" not in caplog.text
+    assert "private hidden reasoning" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_rejected_request_logs_request_length_without_content(caplog):
+    caplog.set_level(logging.WARNING, logger="nightshift.agents.client")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "context too long"}})
+
+    client = OpenRouterClient(OpenRouterConfig(api_key="test-key"))
+    client._client = httpx.AsyncClient(
+        base_url="https://openrouter.test/api/v1",
+        transport=httpx.MockTransport(handler),
+        headers={"Authorization": "Bearer test-key"},
+    )
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.chat_completion(
+                [{"role": "user", "content": "private prompt"}],
+                trace_id="trace-test",
+                call_type="narrator",
+                max_tokens=500,
+            )
+    finally:
+        await client.close()
+
+    assert "status=400" in caplog.text
+    assert "request_chars=14" in caplog.text
+    assert "max_tokens=500" in caplog.text
+    assert "private prompt" not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -41,7 +41,7 @@ class NarrationDraft:
 class NarratorConfig:
     """Configuration for the Narrator agent."""
 
-    model: str = "openrouter/auto"
+    model: str = "google/gemini-2.5-flash-lite"
     temperature: float = 0.5
     max_tokens: int = 500
     max_retries: int = 3
@@ -106,23 +106,64 @@ class Narrator:
                     temperature=self.config.temperature,
                     max_tokens=self.config.max_tokens,
                     call_type="narrator",
+                    reasoning={"enabled": False},
                 )
                 self._record_call(result)
                 content = result.content
                 prose = content.strip() if isinstance(content, str) else ""
+
+                if result.is_truncated:
+                    usage_details = OpenRouterClient._response_usage_details(result.raw_response)
+                    completion_details = usage_details.get("completion_tokens_details", {})
+                    reasoning_tokens = (
+                        completion_details.get("reasoning_tokens", 0)
+                        if isinstance(completion_details, dict)
+                        else 0
+                    )
+                    request_chars = sum(len(message["content"]) for message in messages)
+                    logger.warning(
+                        "narrator_attempt_outcome trace=%s target=%s attempt=%d/%d "
+                        "outcome=truncated model=%s request_chars=%d request_max_tokens=%d "
+                        "prompt_tokens=%d completion_tokens=%d reasoning_tokens=%s "
+                        "cost_usd=%.8f finish_reason=%s response_id=%s response_chars=%d",
+                        trace_id,
+                        target_id,
+                        attempt,
+                        self.config.max_retries,
+                        result.model,
+                        request_chars,
+                        self.config.max_tokens,
+                        result.prompt_tokens,
+                        result.completion_tokens,
+                        reasoning_tokens,
+                        result.cost_usd,
+                        result.finish_reason,
+                        result.raw_response.get("id"),
+                        len(prose),
+                    )
+                    return NarrationDraft(
+                        target_character_id=target_id,
+                        prose="",
+                        trace_id=trace_id,
+                        llm_result=result,
+                        raw_response=prose,
+                        attempts=attempt,
+                    )
 
                 if not prose:
                     raise ValueError("Narrator returned empty prose")
 
                 logger.info(
                     "narrator_attempt_outcome trace=%s target=%s attempt=%d/%d "
-                    "outcome=accepted model=%s prompt_tokens=%d completion_tokens=%d "
-                    "cost_usd=%.8f finish_reason=%s response_id=%s response_chars=%d",
+                    "outcome=accepted model=%s request_max_tokens=%d prompt_tokens=%d "
+                    "completion_tokens=%d cost_usd=%.8f finish_reason=%s response_id=%s "
+                    "response_chars=%d",
                     trace_id,
                     target_id,
                     attempt,
                     self.config.max_retries,
                     result.model,
+                    self.config.max_tokens,
                     result.prompt_tokens,
                     result.completion_tokens,
                     result.cost_usd,
@@ -148,15 +189,18 @@ class Narrator:
                 )
                 logger.warning(
                     "narrator_attempt_outcome trace=%s target=%s attempt=%d/%d "
-                    "outcome=%s error=%s model=%s prompt_tokens=%d completion_tokens=%d "
-                    "cost_usd=%.8f finish_reason=%s response_id=%s refusal=%s",
+                    "outcome=%s error=%s model=%s request_chars=%d request_max_tokens=%d "
+                    "prompt_tokens=%d completion_tokens=%d cost_usd=%.8f finish_reason=%s "
+                    "response_id=%s refusal=%s",
                     trace_id,
                     target_id,
                     attempt,
                     self.config.max_retries,
                     outcome,
                     exc,
-                    result.model if result else None,
+                    result.model if result else self.config.model,
+                    sum(len(message["content"]) for message in messages),
+                    self.config.max_tokens,
                     result.prompt_tokens if result else 0,
                     result.completion_tokens if result else 0,
                     result.cost_usd if result else 0.0,

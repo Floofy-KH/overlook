@@ -100,6 +100,7 @@ class _FakeClient(OpenRouterClient):
         max_tokens: int | None = None,
         response_format: dict | None = None,
         call_type: str = "llm",
+        reasoning: dict | None = None,
     ) -> LLMCallResult:
         self.last_messages = messages
         idx = min(self.call_count, len(self._responses) - 1)
