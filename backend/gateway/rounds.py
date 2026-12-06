@@ -37,7 +37,12 @@ from ..engine.persistence import EventStore
 from ..gateway.persistence import SessionStore
 from .intent_collector import collect_intents
 from .narration import NarrationPayload, NPCDialogue, narrate_events
-from .publish import publish_narration, publish_to_keeper, publish_to_narrator
+from .publish import (
+    publish_narration,
+    publish_narration_async,
+    publish_to_keeper,
+    publish_to_narrator,
+)
 from .resolution import (
     apply_hotel_actions,
     apply_round_end,
@@ -561,8 +566,8 @@ class RoundLoop:
             self.event_store.save_events(all_events)
             self.session_store.save_game_state(state, snapshot=should_snapshot)
 
-            # 10. PUBLISH
-            publish_narration(narration)
+            # 10. PUBLISH — await delivery before reporting the round resolved.
+            await publish_narration_async(narration)
             publish_to_keeper(session_id, narration)
             publish_to_narrator(session_id, narration)
 

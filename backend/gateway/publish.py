@@ -37,6 +37,7 @@ class WebSocketManager:
     def __init__(self) -> None:
         self._connections: dict[SessionId, dict[PlayerId, Any]] = {}
         self._character_to_player: dict[SessionId, dict[CharacterId, PlayerId]] = {}
+        self._pending_messages: dict[SessionId, dict[PlayerId, list[str]]] = {}
 
     def register_connection(
         self,
@@ -51,9 +52,7 @@ class WebSocketManager:
         self._connections[session_id][player_id] = websocket
 
         if character_id:
-            if session_id not in self._character_to_player:
-                self._character_to_player[session_id] = {}
-            self._character_to_player[session_id][character_id] = player_id
+            self.register_character(session_id, player_id, character_id)
 
         logger.info(
             "WebSocket registered: session=%s, player=%s, character=%s",
@@ -62,14 +61,36 @@ class WebSocketManager:
             character_id,
         )
 
-    def unregister_connection(self, session_id: SessionId, player_id: PlayerId) -> None:
-        """Unregister a WebSocket connection."""
-        if session_id in self._connections:
-            self._connections[session_id].pop(player_id, None)
-            if not self._connections[session_id]:
-                del self._connections[session_id]
+    def register_character(
+        self, session_id: SessionId, player_id: PlayerId, character_id: CharacterId
+    ) -> None:
+        """Remember player routing even while their WebSocket is disconnected."""
+        self._character_to_player.setdefault(session_id, {})[character_id] = player_id
 
+    def unregister_connection(
+        self, session_id: SessionId, player_id: PlayerId, websocket: Any | None = None
+    ) -> None:
+        """Unregister a socket only if it is still the player's current connection."""
+        connections = self._connections.get(session_id)
+        is_current = connections is not None and (
+            websocket is None or connections.get(player_id) is websocket
+        )
+        if connections is not None and is_current:
+            connections.pop(player_id, None)
+            if not connections:
+                del self._connections[session_id]
         logger.info("WebSocket unregistered: session=%s, player=%s", session_id, player_id)
+
+    async def flush_pending(self, session_id: SessionId, player_id: PlayerId) -> None:
+        """Deliver buffered messages after a player reconnects."""
+        messages = self._pending_messages.get(session_id, {}).pop(player_id, [])
+        for index, message in enumerate(messages):
+            if not await self._send_now(session_id, player_id, message):
+                pending = self._pending_messages.setdefault(session_id, {}).setdefault(
+                    player_id, []
+                )
+                pending[:0] = messages[index:]
+                return
 
     def get_player_for_character(
         self,
@@ -97,12 +118,18 @@ class WebSocketManager:
         Failures are logged but never raised so a dead client can't block
         the round.
         """
-        connections = self._connections.get(session_id, {})
-        websocket = connections.get(player_id)
+        if await self._send_now(session_id, player_id, message):
+            return True
+        self._queue_message(session_id, player_id, message)
+        return False
+
+    async def _send_now(self, session_id: SessionId, player_id: PlayerId, message: str) -> bool:
+        websocket = self._connections.get(session_id, {}).get(player_id)
         if websocket is None:
-            logger.debug("No WebSocket for session=%s player=%s", session_id, player_id)
             return False
         try:
+            import asyncio
+
             send = getattr(websocket, "send_text", None)
             if send is None:
                 logger.warning(
@@ -111,16 +138,22 @@ class WebSocketManager:
                     player_id,
                 )
                 return False
-            await send(message)
+            await asyncio.wait_for(send(message), timeout=5.0)
             return True
         except Exception as exc:  # noqa: BLE001 — dead client must not kill the round
-            logger.warning(
-                "Failed to send to session=%s player=%s: %s",
+            logger.warning("Failed to send to session=%s player=%s: %s", session_id, player_id, exc)
+            return False
+
+    def _queue_message(self, session_id: SessionId, player_id: PlayerId, message: str) -> None:
+        pending = self._pending_messages.setdefault(session_id, {}).setdefault(player_id, [])
+        if len(pending) >= 100:
+            logger.error(
+                "Pending narration queue full; dropping oldest message for session=%s player=%s",
                 session_id,
                 player_id,
-                exc,
             )
-            return False
+            pending.pop(0)
+        pending.append(message)
 
     async def broadcast_to_session(self, session_id: SessionId, message: str) -> int:
         """Send a message to every connected player in a session.
@@ -214,71 +247,64 @@ def serialize_narrator_narration(narration: NarrationPayload) -> str:
     return json.dumps(payload, default=str)
 
 
-def publish_narration(narration: NarrationPayload) -> None:
-    """
-    Publish narration payload to all connected players over WebSocket.
-
-    Each player receives only their own character's narration (filtered
-    projection + prose). Also fans out the keeper summary and narrator
-    events to their respective sockets. Console logging is kept for
-    debugging; a dead socket never blocks the round.
-
-    Safe to call from both sync and async contexts:
-    - Async context: fan-out is awaited inline.
-    - Sync context (M1 sync round loop): fan-out runs via asyncio.run().
-    """
+async def publish_narration_async(narration: NarrationPayload) -> None:
+    """Await narration delivery so round resolution includes fan-out completion."""
     import asyncio
 
     session_id = narration.session_id
     round_number = narration.round_number
-
-    # Log the full narration for debugging
     logger.info("=== ROUND %s NARRATION (session=%s) ===", round_number, session_id)
     logger.info("Keeper Summary:\n%s", narration.keeper_summary)
     logger.info("Narrator Notes: %s", narration.narrator_notes)
     logger.info("Total Events: %s", len(narration.events))
+    ws_manager = get_ws_manager()
 
-    async def _fan_out() -> None:
-        ws_manager = get_ws_manager()
-
-        # Per-character narration -> the player controlling that character
-        for char_id, _char_narration in narration.character_narrations.items():
-            player_id = ws_manager.get_player_for_character(session_id, char_id)
-            if player_id is None:
-                logger.debug(
-                    "No registered player for character %s in session %s",
-                    char_id,
-                    session_id,
-                )
-                continue
-            message = serialize_narration_for_client(narration, char_id)
-            await ws_manager.send_to_player(session_id, player_id, message)
-            logger.info(
-                "Published round %s narration to session=%s player=%s (character=%s)",
+    async def send_character_narration(character_id: CharacterId) -> None:
+        player_id = ws_manager.get_player_for_character(session_id, character_id)
+        if player_id is None:
+            logger.warning(
+                "Cannot route round %s narration: no player mapped to character %s in session %s",
                 round_number,
+                character_id,
                 session_id,
-                player_id,
-                char_id,
             )
+            return
+        sent = await ws_manager.send_to_player(
+            session_id,
+            player_id,
+            serialize_narration_for_client(narration, character_id),
+        )
+        logger.info(
+            "Round %s narration %s for session=%s player=%s (character=%s)",
+            round_number,
+            "sent" if sent else "queued for reconnect",
+            session_id,
+            player_id,
+            character_id,
+        )
 
-        # Keeper summary to keeper socket (player_id == "keeper" convention)
-        keeper_message = serialize_keeper_narration(narration)
-        await ws_manager.send_to_player(session_id, PlayerId("keeper"), keeper_message)
+    # Deliver concurrently so a stalled socket cannot delay other players.
+    await asyncio.gather(
+        *(send_character_narration(char_id) for char_id in narration.character_narrations)
+    )
+    await ws_manager.send_to_player(
+        session_id, PlayerId("keeper"), serialize_keeper_narration(narration)
+    )
+    await ws_manager.send_to_player(
+        session_id, PlayerId("narrator"), serialize_narrator_narration(narration)
+    )
 
-        # Narrator events
-        narrator_message = serialize_narrator_narration(narration)
-        await ws_manager.send_to_player(session_id, PlayerId("narrator"), narrator_message)
+
+def publish_narration(narration: NarrationPayload) -> None:
+    """Sync wrapper retained for the legacy synchronous round loop."""
+    import asyncio
 
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
-        loop = None
-
-    if loop is not None and loop.is_running():
-        # Already in an async context: schedule without blocking.
-        asyncio.ensure_future(_fan_out())
+        asyncio.run(publish_narration_async(narration))
     else:
-        asyncio.run(_fan_out())
+        asyncio.ensure_future(publish_narration_async(narration))
 
 
 def publish_to_character(

@@ -66,36 +66,51 @@ export function PlayerPanel({
     const wsUrl = websocketUrl(
       `/ws/sessions/${encodeURIComponent(sessionId)}/players/${encodeURIComponent(playerId)}`,
     );
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+    let stopped = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryAttempt = 0;
 
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data) as NarrationClientMessage;
-        if (msg.type === "narration") {
-          const round = Number(msg.round_number ?? 0);
-          if (narratedRoundsRef.current.has(round)) return;
-          narratedRoundsRef.current.add(round);
-          setSubmitting(false);
-          const text = String(msg.prose_summary ?? "");
-          addEntry("narration", text, round);
-          for (const dialogue of msg.npc_dialogues ?? []) {
-            addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, round);
+    const connect = () => {
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        retryAttempt = 0;
+      };
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data) as NarrationClientMessage;
+          if (msg.type === "narration") {
+            const round = Number(msg.round_number ?? 0);
+            if (narratedRoundsRef.current.has(round)) return;
+            narratedRoundsRef.current.add(round);
+            setSubmitting(false);
+            const text = String(msg.prose_summary ?? "");
+            addEntry("narration", text, round);
+            for (const dialogue of msg.npc_dialogues ?? []) {
+              addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, round);
+            }
+          } else if (msg.type === "ack") {
+            setSubmitting(false);
           }
-        } else if (msg.type === "ack") {
-          setSubmitting(false);
+        } catch {
+          // Ignore malformed messages; they are presentational only.
         }
-      } catch {
-        // Ignore malformed messages; they are presentational only.
-      }
+      };
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
+        if (stopped) return;
+        const delay = Math.min(1000 * 2 ** retryAttempt, 10000);
+        retryAttempt += 1;
+        retryTimer = setTimeout(connect, delay);
+      };
     };
 
-    ws.onclose = () => {
-      wsRef.current = null;
-    };
-
+    connect();
     return () => {
-      ws.close();
+      stopped = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      wsRef.current?.close();
+      wsRef.current = null;
     };
   }, [sessionId, playerId, addEntry]);
 

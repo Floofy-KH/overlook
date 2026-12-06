@@ -167,6 +167,9 @@ def build_app(
                 name=name,
             )
         session_store.set_player_connected(sid, pid, True)
+        ws_manager: WebSocketManager = app.state.ws_manager  # type: ignore[attr-defined]
+        if character_id is not None:
+            ws_manager.register_character(sid, pid, CharacterId(character_id))
 
         return {
             "session_id": str(sid),
@@ -198,6 +201,7 @@ def build_app(
         ws_manager.register_connection(sid, pid, websocket, CharacterId(character_id))
 
         try:
+            await ws_manager.flush_pending(sid, pid)
             while True:
                 _ = await websocket.receive_text()
                 # Intents are submitted via the HTTP resolve endpoint; the socket
@@ -208,7 +212,7 @@ def build_app(
         except WebSocketDisconnect:
             pass
         finally:
-            ws_manager.unregister_connection(sid, pid)
+            ws_manager.unregister_connection(sid, pid, websocket)
 
     return app, session_store, keeper
 

@@ -520,7 +520,11 @@ class TestRoundLoop:
 
         monkeypatch.setattr(IntentCollector, "collect_intents_async", collect_no_intents)
         published = []
-        monkeypatch.setattr(rounds_module, "publish_narration", published.append)
+
+        async def capture_narration(narration):
+            published.append(narration)
+
+        monkeypatch.setattr(rounds_module, "publish_narration_async", capture_narration)
 
         class _UncleanNarrator:
             trace_ids = []
