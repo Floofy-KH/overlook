@@ -116,15 +116,25 @@ export function PlayerPanel({
   return (
     <div className="player-panel">
       <div className="player-panel-header">
-        <h1>{character.name}</h1>
-        <div className="player-meta">
-          <span className="archetype-value">{character.archetype}</span>
+        <div>
+          <p className="turn-kicker">Round {roundNumber}</p>
+          <h1>{character.name}</h1>
+          <div className="player-meta">
+            <span className="archetype-value">{character.archetype}</span>
+            <span className="location-label">{character.location}</span>
+          </div>
+        </div>
+        <div className={`turn-status${submitted ? " is-waiting" : " is-ready"}`} role="status">
+          <span className="turn-status-mark" aria-hidden="true" />
+          {submitted ? "Action recorded · waiting for the others" : "Your turn · ready for an action"}
         </div>
       </div>
 
       <div className="player-panel-grid">
         <div className="player-panel-feed">
-          {visibleCharacters.length > 0 && <p>Here with you: {visibleCharacters.join(", ")}</p>}
+          {visibleCharacters.length > 0 && (
+            <p className="present-characters"><span>In view</span>{visibleCharacters.join(" · ")}</p>
+          )}
           <Feed entries={entries} />
         </div>
 

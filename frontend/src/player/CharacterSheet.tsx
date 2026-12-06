@@ -19,7 +19,22 @@ export function CharacterSheet({
 }: CharacterSheetProps) {
   return (
     <div className="character-sheet">
-      <h2 className="sheet-title">{name}</h2>
+      <div className="sheet-heading">
+        <div className="portrait-placeholder" aria-hidden="true">
+          <span>
+            {name
+              .trim()
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((part) => part[0]?.toUpperCase())
+              .join("")}
+          </span>
+        </div>
+        <div>
+          <p className="sheet-kicker">Character dossier</p>
+          <h2 className="sheet-title">{name}</h2>
+        </div>
+      </div>
       <div className="sheet-grid">
         <div className="sheet-field">
           <label>Archetype</label>
@@ -29,19 +44,17 @@ export function CharacterSheet({
           <label>Location</label>
           <span>{location}</span>
         </div>
-        <div className="sheet-field">
+        <div className="sheet-field sheet-stat">
           <label>Sanity</label>
-          <span style={{ color: sanity > 50 ? "#2ecc71" : "#e74c3c" }}>
-            {sanity}
-          </span>
+          <span>{sanity}</span>
         </div>
-        <div className="sheet-field">
+        <div className="sheet-field sheet-stat">
           <label>Rift</label>
-          <span style={{ color: rift > 50 ? "#e74c3c" : "#f39c12" }}>{rift}</span>
+          <span>{rift}</span>
         </div>
-        <div className="sheet-field">
+        <div className="sheet-field sheet-stat">
           <label>Dread</label>
-          <span style={{ color: dread > 50 ? "#8e44ad" : "#3498db" }}>{dread}</span>
+          <span>{dread}</span>
         </div>
       </div>
     </div>

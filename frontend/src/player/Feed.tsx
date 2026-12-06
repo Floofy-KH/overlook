@@ -16,6 +16,15 @@ export function Feed({ entries }: FeedProps) {
           entries.map((entry) => (
             <div key={entry.id} className={`feed-entry ${entry.type}`}>
               <div className="feed-meta">
+                <span className="feed-kind">
+                  {entry.type === "narration"
+                    ? "Keeper"
+                    : entry.type === "npc"
+                      ? "Voice"
+                      : entry.type === "intent"
+                        ? "Your action"
+                        : "Record"}
+                </span>
                 <span className="feed-round">
                   {entry.round === 0 ? "Opening" : `Round ${entry.round}`}
                 </span>
