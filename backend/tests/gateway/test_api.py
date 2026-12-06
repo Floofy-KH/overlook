@@ -151,7 +151,7 @@ def test_build_app_does_not_create_session_on_startup(tmp_path, monkeypatch):
             self.saved_states.append((state, snapshot))
 
     store = _EmptyStore()
-    scenario = cast(Scenario, SimpleNamespace(scenario_id="test-scenario"))
+    scenario = cast(Scenario, SimpleNamespace(scenario_id="test-scenario", characters=[1, 2]))
     monkeypatch.setattr(main, "load_scenario", lambda path: scenario)
     monkeypatch.setattr(main, "create_event_store", lambda **kwargs: object())
     monkeypatch.setattr(main, "create_session_store", lambda **kwargs: cast(SessionStore, store))
@@ -190,6 +190,7 @@ def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
         lambda state, character_id: SimpleNamespace(
             location={"room_name": "Lobby", "room_description": "Rotunda."},
             hotel_tension=34,
+            visible_characters=[],
         ),
     )
 
@@ -214,27 +215,18 @@ def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
     keeper.describe_scene.assert_awaited_once()
 
 
-def test_resolve_requires_all_assigned_player_intents_and_forwards_characters(monkeypatch):
+def test_legacy_batch_resolve_is_disabled(monkeypatch):
     client, store, run_round = _client(monkeypatch)
     response = client.post(
         "/sessions/session-1/rounds/1/resolve",
         json={"intents": {"player-a": "I examine the ledger", "player-b": "I wait"}},
     )
 
-    assert response.status_code == 200
-    assert run_round.await_args is not None
-    assert response.json()["keeper_summary"] == "Two actions resolved."
-    assert response.json()["characters"][str(store.character_a)]["prose_summary"] == (
-        "Alice looks around."
-    )
-    assert response.json()["characters"][str(store.character_a)]["npc_dialogues"] == []
-    assert run_round.await_args.kwargs["player_intents"] == {
-        store.character_a: "I examine the ledger",
-        store.character_b: "I wait",
-    }
+    assert response.status_code == 410
+    run_round.assert_not_awaited()
 
 
-def test_resolve_accepts_partial_intents_but_rejects_unknown_players(monkeypatch):
+def test_legacy_batch_cannot_skip_players(monkeypatch):
     client, store, run_round = _client(monkeypatch)
     partial = client.post(
         "/sessions/session-1/rounds/1/resolve",
@@ -245,12 +237,9 @@ def test_resolve_accepts_partial_intents_but_rejects_unknown_players(monkeypatch
         json={"intents": {"player-a": "I wait", "intruder": "I wait"}},
     )
 
-    assert partial.status_code == 200
-    assert run_round.await_args is not None
-    assert run_round.await_args.kwargs["player_intents"] == {
-        store.character_a: "I wait",
-    }
-    assert unknown.status_code == 403
+    assert partial.status_code == 410
+    assert unknown.status_code == 410
+    run_round.assert_not_awaited()
 
 
 def test_resolve_rejects_wrong_round_and_blank_intents(monkeypatch):
@@ -264,8 +253,8 @@ def test_resolve_rejects_wrong_round_and_blank_intents(monkeypatch):
         json={"intents": {"player-a": " ", "player-b": "I wait"}},
     )
 
-    assert wrong_round.status_code == 409
-    assert blank.status_code == 422
+    assert wrong_round.status_code == 410
+    assert blank.status_code == 410
 
 
 def test_resolve_rejects_inactive_session(monkeypatch):
@@ -276,7 +265,7 @@ def test_resolve_rejects_inactive_session(monkeypatch):
         json={"intents": {"player-a": "I wait", "player-b": "I wait"}},
     )
 
-    assert response.status_code == 409
+    assert response.status_code == 410
     run_round.assert_not_awaited()
 
 
@@ -292,7 +281,7 @@ def test_resolve_rejects_intents_over_limit(monkeypatch):
         },
     )
 
-    assert response.status_code == 422
+    assert response.status_code == 410
     run_round.assert_not_awaited()
 
 
@@ -303,4 +292,4 @@ def test_resolve_returns_not_found_for_unknown_session(monkeypatch):
         json={"intents": {"player-a": "I wait", "player-b": "I wait"}},
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 410

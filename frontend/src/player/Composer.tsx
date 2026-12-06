@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { LoadingStatus } from "@/LoadingStatus";
 
 interface ComposerProps {
-  onSubmit: (intent: string) => void;
+  onSubmit: (intent: string) => Promise<void>;
   disabled?: boolean;
 }
 
@@ -10,13 +10,18 @@ export function Composer({ onSubmit, disabled }: ComposerProps) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!text.trim() || disabled || submitting) return;
     setSubmitting(true);
-    onSubmit(text);
-    setText("");
-    setSubmitting(false);
+    try {
+      await onSubmit(text);
+      setText("");
+    } catch {
+      // Parent displays the submission error; keep the draft for retry.
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -41,12 +46,12 @@ export function Composer({ onSubmit, disabled }: ComposerProps) {
         className="composer-submit"
         disabled={!text.trim() || disabled || submitting}
       >
-        {submitting ? "Resolving…" : "Submit"}
+        {submitting ? "Submitting…" : "Submit"}
       </button>
       <span className="composer-shortcut">Press Enter to submit · Shift+Enter for a new line</span>
       {submitting && (
         <span className="composer-hint">
-          <LoadingStatus>Waiting for round resolution…</LoadingStatus>
+          <LoadingStatus>Submitting action…</LoadingStatus>
         </span>
       )}
     </form>

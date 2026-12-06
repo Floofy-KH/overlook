@@ -50,6 +50,7 @@ class PlayerSessionInfo:
     joined_at: datetime
     is_connected: bool
     is_keeper: bool = False  # True for the Keeper/GM
+    name: str = ""
 
 
 class SessionStoreConfig:
@@ -119,6 +120,21 @@ class SessionStore:
                     joined_at TEXT NOT NULL,
                     is_connected INTEGER NOT NULL DEFAULT 1,
                     is_keeper INTEGER NOT NULL DEFAULT 0,
+                    name TEXT NOT NULL DEFAULT '',
+                    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+                )
+            """)
+
+            if "name" not in {row[1] for row in conn.execute("PRAGMA table_info(session_players)")}:
+                conn.execute("ALTER TABLE session_players ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS pending_intents (
+                    session_id TEXT NOT NULL,
+                    round_number INTEGER NOT NULL,
+                    player_id TEXT NOT NULL,
+                    intent TEXT NOT NULL,
+                    PRIMARY KEY (session_id, round_number, player_id),
                     FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
                 )
             """)
@@ -224,6 +240,17 @@ class SessionStore:
 
         return self.get_session(session_id)
 
+    def start_session(self, session_id: SessionId) -> bool:
+        """Atomically transition a populated lobby into active play."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE sessions SET status = 'active', updated_at = ? "
+                "WHERE session_id = ? AND status = 'waiting' AND EXISTS "
+                "(SELECT 1 FROM session_players WHERE session_id = ? AND is_keeper = 0)",
+                (datetime.now(UTC).isoformat(), str(session_id), str(session_id)),
+            )
+            return cursor.rowcount == 1
+
     def delete_session(self, session_id: SessionId) -> bool:
         """Delete a session and all associated data."""
         with self._connect() as conn:
@@ -269,6 +296,7 @@ class SessionStore:
         player_id: PlayerId | None = None,
         character_id: CharacterId | None = None,
         is_keeper: bool = False,
+        name: str = "",
     ) -> PlayerSessionInfo:
         """Add a player to a session."""
         pid = player_id or new_player_id()
@@ -278,9 +306,9 @@ class SessionStore:
             conn.execute(
                 """
                 INSERT INTO session_players (
-                    player_id, session_id, character_id, joined_at, is_keeper
+                    player_id, session_id, character_id, joined_at, is_keeper, name
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(pid),
@@ -288,6 +316,7 @@ class SessionStore:
                     str(character_id) if character_id else None,
                     now.isoformat(),
                     int(is_keeper),
+                    name,
                 ),
             )
 
@@ -298,7 +327,34 @@ class SessionStore:
             joined_at=now,
             is_connected=True,
             is_keeper=is_keeper,
+            name=name,
         )
+
+    def submit_intent(
+        self, session_id: SessionId, round_number: int, player_id: PlayerId, intent: str
+    ) -> None:
+        """Record one private intent; repeat submissions are idempotent, not edits."""
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO pending_intents VALUES (?, ?, ?, ?)",
+                (str(session_id), round_number, str(player_id), intent),
+            )
+
+    def pending_intents(self, session_id: SessionId, round_number: int) -> dict[PlayerId, str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT player_id, intent FROM pending_intents "
+                "WHERE session_id = ? AND round_number = ?",
+                (str(session_id), round_number),
+            ).fetchall()
+        return {PlayerId(row["player_id"]): row["intent"] for row in rows}
+
+    def clear_intents(self, session_id: SessionId, round_number: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM pending_intents WHERE session_id = ? AND round_number = ?",
+                (str(session_id), round_number),
+            )
 
     def remove_player(self, session_id: SessionId, player_id: PlayerId) -> bool:
         """Remove a player from a session."""
@@ -350,7 +406,7 @@ class SessionStore:
         """Get all players in a session."""
         with self._connect() as conn:
             cursor = conn.execute(
-                "SELECT * FROM session_players WHERE session_id = ?",
+                "SELECT * FROM session_players WHERE session_id = ? ORDER BY joined_at, rowid",
                 (str(session_id),),
             )
             return [self._row_to_player(row) for row in cursor.fetchall()]
@@ -408,13 +464,16 @@ class SessionStore:
                     state,
                 )
             # Update session metadata
-            self.update_session(
-                state.session_id,
-                current_round=state.round_number,
-                current_night=state.night,
-                is_active=state.is_active,
-                status="active" if state.is_active else "completed",
-            )
+            updates: dict[str, Any] = {
+                "current_round": state.round_number,
+                "current_night": state.night,
+                "is_active": state.is_active,
+            }
+            if not state.is_active:
+                updates["status"] = "completed"
+            elif state.round_number > 0:
+                updates["status"] = "active"
+            self.update_session(state.session_id, **updates)
 
     def load_game_state(self, session_id: SessionId) -> GameState | None:
         """Load game state via EventStore (replay)."""
@@ -461,6 +520,7 @@ class SessionStore:
             joined_at=datetime.fromisoformat(row["joined_at"]),
             is_connected=bool(row["is_connected"]),
             is_keeper=bool(row["is_keeper"]),
+            name=row["name"],
         )
 
 

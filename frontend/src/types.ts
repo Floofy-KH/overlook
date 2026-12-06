@@ -8,6 +8,23 @@ export interface SessionSummary {
   scenario_id: string;
   max_players: number;
   is_active: boolean;
+  status: string;
+  player_count: number;
+}
+
+export interface SessionDetail {
+  session_id: SessionId;
+  status: string;
+  round_number: number;
+  max_players: number;
+  players: { player_id: PlayerId; name: string; character_id: CharacterId; character_name: string; submitted: boolean }[];
+}
+
+export interface IntentResult {
+  status: "waiting" | "resolved";
+  round_number: number;
+  submitted?: number;
+  total?: number;
 }
 
 export interface JoinResult {
@@ -31,11 +48,8 @@ export interface OpeningScene {
   session_id: SessionId;
   player_id: PlayerId;
   opening: string;
+  visible_characters: string[];
   character: CharacterProfile;
-}
-
-export interface ResolveRoundRequest {
-  intents: Record<PlayerId, string>;
 }
 
 export interface NPCDialogue {
@@ -49,16 +63,6 @@ export interface CharacterNarration {
   prose_summary: string;
   event_summaries: string[];
   npc_dialogues: NPCDialogue[];
-}
-
-export interface ResolveRoundResponse {
-  session_id: SessionId;
-  round_number: number;
-  success: boolean;
-  events_generated: number;
-  keeper_summary: string;
-  characters: Partial<Record<CharacterId, CharacterNarration>>;
-  llm_stats: Record<string, unknown>;
 }
 
 export interface WSMessage {

@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
 
 from backend.agents.keeper.llm_keeper import LLMKeeper, LLMKeeperConfig
 from backend.engine.models import CharacterId, PlayerId, SessionId
@@ -30,6 +31,11 @@ from backend.gateway.api import create_app
 from backend.gateway.persistence import SessionStore, create_session_store
 from backend.gateway.publish import WebSocketManager, get_ws_manager
 from backend.scenarios.loader import initialize_state, load_scenario
+
+
+class JoinRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
 
 DEFAULT_DB_PATH = Path("overlook.db")
 DEFAULT_SCENARIO_PATH = Path("backend/scenarios/m1_test.yaml")
@@ -82,7 +88,7 @@ def build_app(
         session = session_store.create_session(
             scenario_id=scenario.scenario_id,
             name=f"Nightshift — {scenario.scenario_id}",
-            max_players=4,
+            max_players=len(scenario.characters),
         )
         initial_state = initialize_state(scenario, SessionId(str(session.session_id)))
         session_store.save_game_state(initial_state, snapshot=True)
@@ -92,10 +98,12 @@ def build_app(
             "scenario_id": session.scenario_id,
             "max_players": session.max_players,
             "is_active": session.is_active,
+            "status": "waiting",
+            "player_count": 0,
         }
 
     @app.post("/sessions/{session_id}/players/{player_id}/join")
-    async def join_session(session_id: str, player_id: str):
+    async def join_session(session_id: str, player_id: str, request: JoinRequest):
         """Register a player in a session (assigns them to their scenario character)."""
         sid = SessionId(session_id)
         pid = PlayerId(player_id)
@@ -103,10 +111,18 @@ def build_app(
         if state is None:
             raise HTTPException(status_code=404, detail="Session not found")
 
+        metadata = session_store.get_session(sid)
         existing_player = session_store.get_player(sid, pid)
-        character_id = state.player_character_map.get(pid)
-        if character_id is None and existing_player is not None:
-            character_id = existing_player.character_id
+        if metadata is None or (metadata.status != "waiting" and existing_player is None):
+            raise HTTPException(status_code=409, detail="Session is not accepting players")
+        name = request.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="Player name must not be blank")
+        if existing_player is not None and existing_player.name != name:
+            raise HTTPException(status_code=409, detail="Player ID already belongs to another name")
+        if existing_player is None and metadata.player_count >= metadata.max_players:
+            raise HTTPException(status_code=409, detail="Session is full")
+        character_id = existing_player.character_id if existing_player is not None else None
 
         if character_id is None:
             # Auto-assign a character not reserved by a scenario mapping or
@@ -120,8 +136,10 @@ def build_app(
             } | {
                 player.character_id for player in joined_players if player.character_id is not None
             }
-            for cid in state.characters:
-                if cid not in assigned_characters:
+            preferred = state.player_character_map.get(pid)
+            choices = ([preferred] if preferred is not None else []) + list(state.characters)
+            for cid in choices:
+                if cid in state.characters and cid not in assigned_characters:
                     character_id = cid
                     break
             if character_id is None:
@@ -140,12 +158,14 @@ def build_app(
             )
             session_store.save_events([join_event])
 
-        session_store.add_player(
-            sid,
-            player_id=pid,
-            character_id=character_id,
-            is_keeper=False,
-        )
+        if existing_player is None:
+            session_store.add_player(
+                sid,
+                player_id=pid,
+                character_id=character_id,
+                is_keeper=False,
+                name=name,
+            )
         session_store.set_player_connected(sid, pid, True)
 
         return {

@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_serializer, model_validator
 
 from .ids import (
     CharacterId,
@@ -323,6 +323,11 @@ class KnowledgeSet(BaseModel):
     """A character's knowledge - what they know/believe."""
 
     known_lore_facts: set[LoreFactId] = Field(default_factory=set)  # True knowledge
+
+    @field_serializer("known_lore_facts")
+    def serialize_known_lore(self, value: set[LoreFactId]) -> list[LoreFactId]:
+        return sorted(value)
+
     false_beliefs: list[FalseBelief] = Field(default_factory=list)  # False beliefs
     hearsay: dict[LoreFactId, CharacterId] = Field(default_factory=dict)  # Fact -> who told them
     suspicions: list[str] = Field(default_factory=list)  # Vague suspicions not yet facts
@@ -356,6 +361,11 @@ class JournalEntry(BaseModel):
     location: RoomId
     is_private: bool = True
     discovered_by: set[CharacterId] = Field(default_factory=set)
+
+    @field_serializer("discovered_by")
+    def serialize_discoverers(self, value: set[CharacterId]) -> list[CharacterId]:
+        return sorted(value)
+
     lore_fact_ids: list[LoreFactId] = Field(default_factory=list)  # Facts referenced
     false_beliefs_referenced: list[str] = Field(default_factory=list)
 

@@ -7,6 +7,7 @@ import type {
   PlayerId,
   SessionId,
   SessionSummary,
+  SessionDetail,
 } from "@/types";
 import { sessions, players, scenes } from "@/api";
 import { PlayerPanel } from "./player/PlayerPanel";
@@ -29,6 +30,9 @@ export function App() {
   const [characterId, setCharacterId] = useState<CharacterId | null>(null);
   const [characterProfile, setCharacterProfile] = useState<CharacterProfile | null>(null);
   const [openingScene, setOpeningScene] = useState("");
+  const [visibleCharacters, setVisibleCharacters] = useState<string[]>([]);
+  const [playerName, setPlayerName] = useState("");
+  const [detail, setDetail] = useState<SessionDetail | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,11 +52,18 @@ export function App() {
       }
     };
 
-    void loadSessions();
+    if (view === "lobby") {
+      void loadSessions();
+      const timer = window.setInterval(() => { void loadSessions(); }, 5000);
+      return () => {
+        cancelled = true;
+        window.clearInterval(timer);
+      };
+    }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [view]);
 
   const handleCreate = useCallback(async () => {
     setError(null);
@@ -94,13 +105,15 @@ export function App() {
       setError(null);
       setJoiningSessionId(sessionId);
       try {
-        const result: JoinResult = await players.join(sessionId, playerId);
+        const result: JoinResult = await players.join(sessionId, playerId, playerName);
         const opening: OpeningScene = await scenes.opening(sessionId, playerId);
         setSessionId(result.session_id);
         setPlayerId(result.player_id);
         setCharacterId(result.character_id);
         setCharacterProfile(opening.character);
         setOpeningScene(opening.opening);
+        setVisibleCharacters(opening.visible_characters);
+        setDetail(await sessions.detail(sessionId));
         setView("player");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to join session.");
@@ -108,8 +121,15 @@ export function App() {
         setJoiningSessionId(null);
       }
     },
-    [],
+    [playerName],
   );
+
+  useEffect(() => {
+    if (!sessionId || view !== "player") return;
+    const refresh = () => { void sessions.detail(sessionId).then(setDetail).catch(() => {}); };
+    const timer = window.setInterval(refresh, 3000);
+    return () => window.clearInterval(timer);
+  }, [sessionId, view]);
 
   const handleSwitchToConsole = useCallback(() => {
     setView("console");
@@ -140,14 +160,15 @@ export function App() {
           {sessionsList.length === 0 && !loading && (
             <div className="lobby-empty">No sessions available.</div>
           )}
+          <label>Player name <input value={playerName} maxLength={40} onChange={(e) => setPlayerName(e.target.value)} /></label>
           {sessionsList.map((s) => (
             <div key={s.session_id} className="session-card">
               <div className="session-info">
                 <div className="session-name">{s.name}</div>
                 <div className="session-meta">
                   Scenario: {s.scenario_id} &nbsp;|&nbsp;
-                  Max players: {s.max_players} &nbsp;|&nbsp;
-                  Status: {s.is_active ? "Active" : "Inactive"}
+                  Players: {s.player_count}/{s.max_players} &nbsp;|&nbsp;
+                  Status: {s.status}
                 </div>
               </div>
               <button
@@ -156,7 +177,7 @@ export function App() {
                   const pid = `player-${Math.random().toString(36).slice(2, 8)}`;
                   handleJoin(s.session_id, pid);
                 }}
-                disabled={loading || !s.is_active || joiningSessionId !== null}
+                disabled={loading || !playerName.trim() || s.status !== "waiting" || joiningSessionId !== null}
               >
                 {joiningSessionId === s.session_id ? (
                   <LoadingStatus>Connecting…</LoadingStatus>
@@ -193,13 +214,22 @@ export function App() {
             Keeper Console
           </button>
         </header>
-        <PlayerPanel
+        <div className="session-card">
+          <strong>{detail?.status === "waiting" ? "Waiting in lobby" : "Players"}</strong>
+          <ul>{detail?.players.map((p) => <li key={p.player_id}>{p.name} — {p.character_name}{detail.status === "active" ? (p.submitted ? " · Ready" : " · Waiting") : ""}</li>)}</ul>
+          {detail?.status === "waiting" && detail.players[0]?.player_id === playerId &&
+            <button onClick={() => { void sessions.start(sessionId, playerId).then(setDetail).catch((err: unknown) => setError(String(err))); }}>Start game</button>}
+          {error && <div className="app-error">{error}</div>}
+        </div>
+        {detail?.status === "active" && <PlayerPanel
           sessionId={sessionId}
           playerId={playerId}
-          characterId={characterId}
           character={characterProfile}
           openingScene={openingScene}
-        />
+          visibleCharacters={visibleCharacters}
+          roundNumber={detail.round_number}
+          submitted={detail.players.find((p) => p.player_id === playerId)?.submitted ?? false}
+        />}
       </div>
     );
   }

@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  CharacterId,
   CharacterProfile,
   NarrationClientMessage,
-  ResolveRoundResponse,
   SessionId,
 } from "@/types";
 import { Feed } from "./Feed";
@@ -16,17 +14,21 @@ import { LoadingStatus } from "@/LoadingStatus";
 interface PlayerPanelProps {
   sessionId: SessionId;
   playerId: string;
-  characterId: CharacterId;
   character: CharacterProfile;
   openingScene: string;
+  visibleCharacters: string[];
+  roundNumber: number;
+  submitted: boolean;
 }
 
 export function PlayerPanel({
   sessionId,
   playerId,
-  characterId,
   character,
   openingScene,
+  visibleCharacters,
+  roundNumber,
+  submitted,
 }: PlayerPanelProps) {
   const wsRef = useRef<WebSocket | null>(null);
   const [entries, setEntries] = useState<FeedEntry[]>(() =>
@@ -46,7 +48,6 @@ export function PlayerPanel({
       : [],
   );
   const [submitting, setSubmitting] = useState(false);
-  const [nextRound, setNextRound] = useState(1);
 
   const entryIdRef = useRef(0);
   const narratedRoundsRef = useRef(new Set<number>());
@@ -54,10 +55,9 @@ export function PlayerPanel({
   const addEntry = useCallback(
     (type: FeedEntry["type"], text: string, round: number) => {
       const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setEntries((prev) => [
-        ...prev,
-        { id: `entry-${++entryIdRef.current}`, round, type, text, timestamp: now },
-      ]);
+      const id = `entry-${++entryIdRef.current}`;
+      setEntries((prev) => [...prev, { id, round, type, text, timestamp: now }]);
+      return id;
     },
     [],
   );
@@ -76,6 +76,7 @@ export function PlayerPanel({
           const round = Number(msg.round_number ?? 0);
           if (narratedRoundsRef.current.has(round)) return;
           narratedRoundsRef.current.add(round);
+          setSubmitting(false);
           const text = String(msg.prose_summary ?? "");
           addEntry("narration", text, round);
           for (const dialogue of msg.npc_dialogues ?? []) {
@@ -100,21 +101,13 @@ export function PlayerPanel({
 
   const handleSubmit = async (intent: string) => {
     setSubmitting(true);
+    const intentEntryId = addEntry("intent", intent, roundNumber);
     try {
-      const res: ResolveRoundResponse = await rounds.resolve(sessionId, nextRound, {
-        intents: { [playerId]: intent },
-      });
-      setNextRound(res.round_number + 1);
-      const narrationAlreadyReceived = narratedRoundsRef.current.has(res.round_number);
-      if (!narrationAlreadyReceived) {
-        narratedRoundsRef.current.add(res.round_number);
-        addEntry("narration", res.characters[characterId]?.prose_summary ?? intent, res.round_number);
-        for (const dialogue of res.characters[characterId]?.npc_dialogues ?? []) {
-          addEntry("npc", `${dialogue.npc_name}: “${dialogue.text}”`, res.round_number);
-        }
-      }
+      await rounds.submit(sessionId, roundNumber, playerId, intent);
     } catch (err) {
-      addEntry("system", `Error: ${err instanceof Error ? err.message : String(err)}`, 0);
+      setEntries((prev) => prev.filter((entry) => entry.id !== intentEntryId));
+      addEntry("system", `Error: ${err instanceof Error ? err.message : String(err)}`, roundNumber);
+      throw err;
     } finally {
       setSubmitting(false);
     }
@@ -131,6 +124,7 @@ export function PlayerPanel({
 
       <div className="player-panel-grid">
         <div className="player-panel-feed">
+          {visibleCharacters.length > 0 && <p>Here with you: {visibleCharacters.join(", ")}</p>}
           <Feed entries={entries} />
         </div>
 
@@ -148,9 +142,10 @@ export function PlayerPanel({
 
       <div className="player-panel-composer">
         {submitting && (
-          <LoadingStatus className="round-loading">Resolving the round… waiting for the Keeper</LoadingStatus>
+          <LoadingStatus className="round-loading">Submitting…</LoadingStatus>
         )}
-        <Composer onSubmit={handleSubmit} disabled={submitting} />
+        {submitted && <p>Waiting for the other players to act…</p>}
+        <Composer onSubmit={handleSubmit} disabled={submitting || submitted} />
       </div>
     </div>
   );
