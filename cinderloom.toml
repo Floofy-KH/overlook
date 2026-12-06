@@ -1,0 +1,15 @@
+[project]
+name = "overlook"
+permission_mode = "trusted"
+[models]
+default = "openrouter/unspecified"
+
+[models.steps]
+# generate = "provider/model-id"
+# critique = "provider/model-id"
+
+# Checks are trusted argv arrays. They are documented now and run in a later stage.
+# [[checks]]
+# name = "typecheck"
+# argv = ["npm", "run", "typecheck"]
+# cwd = "."

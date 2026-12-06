@@ -1,4 +1,6 @@
 # AGENTS.md — Overlook
+
+Cinderloom coordinates declared asset needs and meaningful development tasks. When relevant, activate the `cinderloom` skill and follow `CINDERLOOM.md` for project-specific usage and limitations. We are a Cinderloom partner project and want to share feedback to help improve it: when you encounter something broken, unexpected, unsatisfactory, or missing that would be useful, raise it with the user or file an actionable issue in https://github.com/Floofy-KH/cinderloom. Before filing, check that an appropriate issue does not already exist. Use the GitHub CLI (`gh`) with `GH_TOKEN="$GITHUB_ACCESS_KEY"` for GitHub operations; never expose the token.
 AI game-master engine for multiplayer cosmic horror (Shining-style 1970s hotel).
 Full design lives in `PROJECT.md` — read §5 (State Model) and §10 (Hard Rules)
 before touching architecture. This file is the quick contract.

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "cinderloom": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--project",
+        "C:/Users/Alter/src/cinderloom",
+        "cinderloom",
+        "mcp",
+        "--project",
+        "C:/Users/Alter/src/overlook"
+      ],
+      "description": "Cinderloom project tasks and declared asset needs for Overlook",
+      "exposure": "direct"
+    }
+  }
+}

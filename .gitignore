@@ -31,5 +31,6 @@ venv-*/
 Thumbs.db
 
 # Project specific
+.cinderloom/
 *.log
 *.tmp
