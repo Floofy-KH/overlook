@@ -1,12 +1,13 @@
+<!-- cinderloom:managed:start -->
 # Cinderloom: agent guide
 
 This game project is configured for Cinderloom at:
 
 `C:\Users\Alter\src\overlook`
 
-Cinderloom is a local, offline-first coordination tool for this game project. It
-tracks declared asset needs and development tasks; it does not edit game source,
-scan code to discover missing assets, or replace your normal coding workflow.
+Cinderloom is a local, offline-first asset lifecycle tool for this game project.
+It tracks declared asset needs; it does not edit game source, scan code to discover
+missing assets, or replace your normal coding workflow.
 The Cinderloom MCP server is scoped to one explicit target and permission mode
 when it starts. Never assume the agent's working directory selects the target.
 
@@ -20,10 +21,6 @@ when it starts. Never assume the agent's working directory selects the target.
   stable asset ID, a concise spec hint, and source usage paths. In trusted mode,
   use `need_declare`; use `needs` to review the declared backlog. Do not claim
   Cinderloom discovered needs automatically.
-- Use task tools for meaningful work items or milestones when they help
-  coordination. Do not create a task for every small code edit or duplicate an
-  existing tracker without a reason. Claim/release tasks as appropriate, move
-  finished work to `needs_review`, and leave approval/rejection to the user.
 - Keep design notes in the target's `memory/` files through normal file editing.
   Preserve existing content. MCP does not read these notes into generation
   context automatically.
@@ -36,10 +33,8 @@ UIs. Keep ordinary game development in the normal agent workflow.
 
 ## Available MCP tools
 
-In `read-only`, available tools are `project_info`, `doctor`, `tasks`, and
-`needs`. In `trusted`, Cinderloom additionally exposes `init_target`,
-`task_create`, `task_transition`, `task_claim`, `task_release`, `task_approve`,
-`task_reject`, and `need_declare`. `actor` is an audit label, not authentication.
+In `read-only`, available tools are `project_info`, `doctor`, and `needs`. In
+`trusted`, Cinderloom additionally exposes `init_target` and `need_declare`.
 The target's `permission_mode` in `cinderloom.toml` controls the tool list and
 must not be changed merely to make an unavailable operation appear.
 
@@ -75,3 +70,4 @@ with `project_info` and `doctor`. The user's instruction to initialize Cinderloo
 authorizes adding the server entry, but not changing permission mode or unrelated
 harness settings. If setup/reload is blocked, explain the specific blocker and
 remaining step rather than claiming it succeeded.
+<!-- cinderloom:managed:end -->
