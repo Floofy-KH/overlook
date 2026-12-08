@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Any
 
-from backend.agents.client import LLMCallResult, OpenRouterClient
+from backend.agents.client import LLMCallResult, LLMClient, OpenRouterClient
 from backend.engine.models import (
     ActionDraft,
     ActionType,
@@ -50,6 +50,8 @@ class LLMKeeperConfig:
     model: str = "openrouter/auto"
     temperature: float = 0.3
     max_tokens: int = 400
+    max_output_tokens: int = 1200
+    max_continuations: int = 2
     max_retries: int = 3
 
 
@@ -76,7 +78,7 @@ class LLMKeeper:
 
     def __init__(
         self,
-        client: OpenRouterClient | None = None,
+        client: LLMClient | None = None,
         config: LLMKeeperConfig | None = None,
     ):
         self.config = config or LLMKeeperConfig()
@@ -155,8 +157,9 @@ class LLMKeeper:
                 result,
                 trace_id,
                 max_tokens=self.config.max_tokens,
-                output_cap=min(self.config.max_tokens * 3, 1600),
+                output_cap=self.config.max_output_tokens,
                 structured=True,
+                max_continuations=self.config.max_continuations,
             )
             last_result = result
             logger.debug(

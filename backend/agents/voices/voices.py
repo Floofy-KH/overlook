@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from backend.agents.client import LLMCallResult, OpenRouterClient
+from backend.agents.client import LLMCallResult, LLMClient, OpenRouterClient
 from backend.agents.projections.npc_prompt import (
     build_npc_system_prompt,
     build_npc_user_prompt,
@@ -74,7 +74,7 @@ class NPCVoices:
 
     def __init__(
         self,
-        client: OpenRouterClient | None = None,
+        client: LLMClient | None = None,
         config: NPCVoicesConfig | None = None,
     ):
         self.config = config or NPCVoicesConfig()

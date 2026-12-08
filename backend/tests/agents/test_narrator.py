@@ -131,6 +131,7 @@ async def test_narrator_narrates_events():
     assert draft.target_character_id == proj.target_character_id
     assert narrator.stats["calls"] == 1
     assert client.last_kwargs["reasoning"] == {"enabled": False}
+    assert client.last_kwargs["max_tokens"] == 500
 
 
 @pytest.mark.asyncio
@@ -145,6 +146,17 @@ async def test_narrator_does_not_reject_capitalized_words_or_new_names():
     assert draft.attempts == 1
     assert client.call_count == 1
     assert narrator.stats["calls"] == 1
+
+
+@pytest.mark.asyncio
+async def test_narrator_uses_configured_max_tokens():
+    client = _FakeClient(["The lobby hums softly."])
+    narrator = Narrator(client=client, config=NarratorConfig(max_tokens=2400))
+
+    draft = await narrator.narrate(make_narrator_projection())
+
+    assert draft.prose == "The lobby hums softly."
+    assert client.last_kwargs["max_tokens"] == 2400
 
 
 @pytest.mark.asyncio

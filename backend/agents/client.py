@@ -1,5 +1,7 @@
-"""Thin async OpenRouter wrapper with retries, cost/token/trace accounting.
+"""Async OpenAI-compatible clients with retries and call accounting.
 
+The generic client supports local and hosted OpenAI-compatible endpoints. The
+OpenRouter subclass adds its attribution headers and cost-usage conventions.
 Pure agent-layer infrastructure — no game engine imports, no framework imports.
 """
 
@@ -9,8 +11,8 @@ import json
 import logging
 import os
 import time
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Protocol
 
 import httpx
 
@@ -40,49 +42,85 @@ class LLMCallResult:
 
 
 @dataclass
-class OpenRouterConfig:
-    """Configuration for the OpenRouter client."""
+class OpenAICompatibleConfig:
+    """Common configuration for an OpenAI-compatible chat-completions API."""
 
     api_key: str | None = None
-    base_url: str = "https://openrouter.ai/api/v1"
-    default_model: str = "openrouter/auto"
-    timeout_seconds: float = 30.0
+    base_url: str = "http://localhost:1234/v1"
+    default_model: str | None = None
+    timeout_seconds: float = 120.0
     max_retries: int = 3
     base_delay_seconds: float = 1.0
     max_delay_seconds: float = 30.0
+    send_reasoning: bool = False
 
 
-class OpenRouterClient:
-    """
-    Thin async client over OpenRouter.
+@dataclass
+class OpenRouterConfig(OpenAICompatibleConfig):
+    """OpenRouter defaults; credentials can also come from OVERLOOK_OPENAI_KEY."""
 
-    Features:
-    - Exponential backoff retry on 429/5xx errors
-    - Per-call token + cost accounting (uses OpenRouter usage headers)
-    - Trace-ID propagation for observability
-    - JSON-lines logging of every call
-    """
+    base_url: str = "https://openrouter.ai/api/v1"
+    default_model: str | None = "openrouter/auto"
+    timeout_seconds: float = 30.0
+    send_reasoning: bool = True
 
-    def __init__(self, config: OpenRouterConfig | None = None):
-        self.config = config or OpenRouterConfig()
-        self.api_key = self.config.api_key or os.getenv("OVERLOOK_OPENAI_KEY")
-        if not self.api_key:
-            raise ValueError("OVERLOOK_OPENAI_KEY not set and no api_key provided in config")
+
+class LLMClient(Protocol):
+    """Client interface consumed by Keeper, Voices, and Narrator agents."""
+
+    async def chat_completion(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        trace_id: str,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
+        call_type: str = "llm",
+        reasoning: dict[str, Any] | None = None,
+    ) -> LLMCallResult: ...
+
+    async def close(self) -> None: ...
+
+    @property
+    def stats(self) -> dict[str, Any]: ...
+
+
+class OpenAICompatibleClient:
+    """Generic async client for OpenAI-compatible chat-completions servers."""
+
+    def __init__(self, config: OpenAICompatibleConfig | None = None):
+        self.config = config or OpenAICompatibleConfig()
+        self.api_key = self.config.api_key
         self._client: httpx.AsyncClient | None = None
         self._total_calls = 0
         self._total_tokens = 0
         self._total_cost_usd = 0.0
 
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _extract_usage(self, response: httpx.Response) -> tuple[int, int, float]:
+        """Read standard token usage; unknown cost is reported as zero."""
+        try:
+            usage = response.json().get("usage", {})
+        except (ValueError, AttributeError):
+            usage = {}
+        if not isinstance(usage, dict):
+            usage = {}
+        prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
+        completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+        return prompt_tokens, completion_tokens, 0.0
+
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(
                 base_url=self.config.base_url,
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": "https://overlook.local",
-                    "X-Title": "Overlook Nightshift Engine",
-                },
+                headers=self._headers(),
                 timeout=self.config.timeout_seconds,
             )
         return self._client
@@ -190,41 +228,6 @@ class OpenRouterClient:
         }
         return details
 
-    def _estimate_cost(self, model: str, prompt_tokens: int, completion_tokens: int) -> float:
-        """Estimate cost in USD. OpenRouter pricing varies by model; this is a
-        rough approximation using per-1M-token rates. Override with real
-        pricing as models are added."""
-        # Very rough default: $1 per 1M input tokens, $3 per 1M output tokens
-        input_rate = 1.0 / 1_000_000
-        output_rate = 3.0 / 1_000_000
-        return prompt_tokens * input_rate + completion_tokens * output_rate
-
-    def _extract_usage(self, response: httpx.Response) -> tuple[int, int, float]:
-        """Extract token usage and cost from OpenRouter response headers/body."""
-        prompt_tokens = 0
-        completion_tokens = 0
-        cost_usd = 0.0
-
-        # OpenRouter returns usage in the response body
-        try:
-            body = response.json()
-            usage = body.get("usage", {})
-            prompt_tokens = usage.get("prompt_tokens", 0)
-            completion_tokens = usage.get("completion_tokens", 0)
-            cost_usd = usage.get("cost", 0.0)
-        except Exception:
-            pass
-
-        # Fallback to headers if body parsing failed
-        if prompt_tokens == 0:
-            prompt_tokens = int(response.headers.get("x-prompt-tokens", 0) or 0)
-        if completion_tokens == 0:
-            completion_tokens = int(response.headers.get("x-completion-tokens", 0) or 0)
-        if cost_usd == 0.0:
-            cost_usd = float(response.headers.get("x-cost", 0) or 0)
-
-        return prompt_tokens, completion_tokens, cost_usd
-
     async def chat_completion(
         self,
         messages: list[dict[str, str]],
@@ -244,6 +247,8 @@ class OpenRouterClient:
         backoff. Returns a fully accounted LLMCallResult.
         """
         model = model or self.config.default_model
+        if not model:
+            raise ValueError("No model configured; pass model=... or set OVERLOOK_MODEL")
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -251,7 +256,7 @@ class OpenRouterClient:
         }
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
-        if reasoning is not None:
+        if reasoning is not None and self.config.send_reasoning:
             payload["reasoning"] = reasoning
         if response_format is not None:
             payload["response_format"] = response_format
@@ -404,3 +409,40 @@ async def _async_sleep(seconds: float) -> None:
     import asyncio
 
     await asyncio.sleep(seconds)
+
+
+class OpenRouterClient(OpenAICompatibleClient):
+    """OpenAI-compatible client with OpenRouter auth, attribution and cost support."""
+
+    def __init__(self, config: OpenRouterConfig | None = None):
+        resolved_config = config or OpenRouterConfig()
+        if resolved_config.api_key is None:
+            resolved_config = replace(resolved_config, api_key=os.getenv("OVERLOOK_OPENAI_KEY"))
+        super().__init__(resolved_config)
+        if not self.api_key:
+            raise ValueError("OVERLOOK_OPENAI_KEY not set and no api_key provided in config")
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            **super()._headers(),
+            "HTTP-Referer": "https://overlook.local",
+            "X-Title": "Overlook Nightshift Engine",
+        }
+
+    def _extract_usage(self, response: httpx.Response) -> tuple[int, int, float]:
+        prompt_tokens, completion_tokens, _ = super()._extract_usage(response)
+        try:
+            usage = response.json().get("usage", {})
+            cost_usd = float(usage.get("cost", 0.0) or 0.0) if isinstance(usage, dict) else 0.0
+        except (ValueError, AttributeError, TypeError):
+            cost_usd = 0.0
+        if cost_usd == 0.0:
+            try:
+                cost_usd = float(response.headers.get("x-cost", 0) or 0)
+            except (ValueError, TypeError):
+                cost_usd = 0.0
+        if prompt_tokens == 0:
+            prompt_tokens = int(response.headers.get("x-prompt-tokens", 0) or 0)
+        if completion_tokens == 0:
+            completion_tokens = int(response.headers.get("x-completion-tokens", 0) or 0)
+        return prompt_tokens, completion_tokens, cost_usd

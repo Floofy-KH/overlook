@@ -9,7 +9,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from backend.agents.client import LLMCallResult, OpenRouterClient
+from backend.agents.client import (
+    LLMCallResult,
+    LLMClient,
+    OpenAICompatibleClient,
+    OpenRouterClient,
+)
 from backend.agents.projections.narrator_prompt import (
     build_narrator_system_prompt,
     build_narrator_user_prompt,
@@ -52,7 +57,7 @@ class Narrator:
 
     def __init__(
         self,
-        client: OpenRouterClient | None = None,
+        client: LLMClient | None = None,
         config: NarratorConfig | None = None,
     ):
         self.config = config or NarratorConfig()
@@ -113,7 +118,9 @@ class Narrator:
                 prose = content.strip() if isinstance(content, str) else ""
 
                 if result.is_truncated:
-                    usage_details = OpenRouterClient._response_usage_details(result.raw_response)
+                    usage_details = OpenAICompatibleClient._response_usage_details(
+                        result.raw_response
+                    )
                     completion_details = usage_details.get("completion_tokens_details", {})
                     reasoning_tokens = (
                         completion_details.get("reasoning_tokens", 0)
@@ -206,7 +213,7 @@ class Narrator:
                     result.cost_usd if result else 0.0,
                     result.finish_reason if result else None,
                     result.raw_response.get("id") if result else None,
-                    OpenRouterClient._response_has_refusal(result.raw_response)
+                    OpenAICompatibleClient._response_has_refusal(result.raw_response)
                     if result
                     else False,
                 )

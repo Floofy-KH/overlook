@@ -195,7 +195,10 @@ async def test_truncated_action_response_continues_json_before_validation():
     first = '{"action_type":"move","target_id":"'
     continuation = str(room2_id) + '","elaboration":"move","parameters":{}}'
     client = _FakeClient([first, continuation], ["length", "stop"])
-    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=2))
+    keeper = LLMKeeper(
+        client=client,
+        config=keeper_config(max_retries=2, max_tokens=128, max_output_tokens=384),
+    )
 
     proposal = await keeper.interpret_intent(state, char_id, "I move north")
 
@@ -203,7 +206,7 @@ async def test_truncated_action_response_continues_json_before_validation():
     assert proposal.raw_response == first + continuation
     assert proposal.attempts == 1
     assert client.call_count == 2
-    assert client.max_token_limits == [400, 400]
+    assert client.max_token_limits == [128, 128]
     assert client.last_messages is not None
     assert "Continue exactly where your previous response stopped" in client.last_messages[-1]
     assert keeper.stats["total_calls"] == 2
@@ -226,6 +229,42 @@ async def test_truncated_action_not_reparsed_or_retried_if_continuation_still_tr
 
     assert client.call_count == 3
     assert client.max_token_limits == [400, 400, 400]
+
+
+@pytest.mark.asyncio
+async def test_keeper_uses_configured_continuation_count_and_output_budget():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    client = _FakeClient(
+        ['{"action_type":', '"move"', '"target_id"'],
+        ["length", "length", "length"],
+    )
+    config = keeper_config(max_tokens=100, max_output_tokens=250, max_continuations=1)
+    keeper = LLMKeeper(client=client, config=config)
+
+    with pytest.raises(ValidationError, match="truncated"):
+        await keeper.interpret_intent(state, char_id, "I wait")
+
+    assert client.call_count == 2
+    assert client.max_token_limits == [100, 100]
+
+
+@pytest.mark.asyncio
+async def test_keeper_continuation_budget_does_not_exceed_total_output_cap():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    client = _FakeClient(
+        ['{"action_type":', '"move"', '"target_id"'],
+        ["length", "length", "length"],
+    )
+    config = keeper_config(max_tokens=100, max_output_tokens=150, max_continuations=3)
+    keeper = LLMKeeper(client=client, config=config)
+
+    with pytest.raises(ValidationError, match="truncated"):
+        await keeper.interpret_intent(state, char_id, "I wait")
+
+    assert client.max_token_limits == [100, 50]
+    assert client.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -429,7 +468,17 @@ def test_keeper_does_not_mutate_state():
     assert state.characters[char_id].location == original_location
 
 
-def keeper_config(max_retries: int = 3):
+def keeper_config(
+    max_retries: int = 3,
+    max_tokens: int = 400,
+    max_output_tokens: int = 1200,
+    max_continuations: int = 2,
+):
     from backend.agents.keeper.llm_keeper import LLMKeeperConfig
 
-    return LLMKeeperConfig(max_retries=max_retries)
+    return LLMKeeperConfig(
+        max_retries=max_retries,
+        max_tokens=max_tokens,
+        max_output_tokens=max_output_tokens,
+        max_continuations=max_continuations,
+    )

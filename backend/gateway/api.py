@@ -8,6 +8,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.agents.keeper.llm_keeper import LLMKeeper
+from backend.agents.narrator.narrator import Narrator
+from backend.agents.voices.voices import NPCVoices
 from backend.engine.models import PlayerId, SessionId
 from backend.engine.projections import build_projection
 from backend.gateway.persistence import SessionStore
@@ -19,7 +21,12 @@ class IntentRequest(BaseModel):
     intent: str = Field(min_length=1, max_length=2000)
 
 
-def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
+def create_app(
+    session_store: SessionStore,
+    keeper: LLMKeeper,
+    voices: NPCVoices | None = None,
+    narrator: Narrator | None = None,
+) -> FastAPI:
     app = FastAPI(title="Overlook Gateway", version="0.1.0")
     locks: dict[SessionId, asyncio.Lock] = {}
 
@@ -119,6 +126,8 @@ def create_app(session_store: SessionStore, keeper: LLMKeeper) -> FastAPI:
                 sid,
                 session_store,
                 keeper=keeper,
+                voices=voices,
+                narrator=narrator,
                 player_intents={participants[player]: text for player, text in pending.items()},
             )
             if not result.success or result.narration is None:

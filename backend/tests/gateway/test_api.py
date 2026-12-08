@@ -177,6 +177,100 @@ def test_build_app_does_not_create_session_on_startup(tmp_path, monkeypatch):
     assert len(store.saved_states) == 1 and store.saved_states[0][1] is True
 
 
+def test_create_keeper_config_uses_defaults_and_environment(monkeypatch):
+    import backend.gateway.main as main
+
+    for name in (
+        "OVERLOOK_KEEPER_MAX_TOKENS",
+        "OVERLOOK_KEEPER_MAX_OUTPUT_TOKENS",
+        "OVERLOOK_KEEPER_MAX_CONTINUATIONS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    config = main.create_keeper_config("fixture-model")
+    assert config.model == "fixture-model"
+    assert config.max_tokens == 400
+    assert config.max_output_tokens == 1200
+    assert config.max_continuations == 2
+
+    monkeypatch.setenv("OVERLOOK_KEEPER_MAX_TOKENS", "800")
+    monkeypatch.setenv("OVERLOOK_KEEPER_MAX_OUTPUT_TOKENS", "2400")
+    monkeypatch.setenv("OVERLOOK_KEEPER_MAX_CONTINUATIONS", "4")
+    config = main.create_keeper_config("fixture-model")
+    assert config.max_tokens == 800
+    assert config.max_output_tokens == 2400
+    assert config.max_continuations == 4
+
+
+def test_create_keeper_config_rejects_invalid_budgets(monkeypatch):
+    import pytest
+
+    import backend.gateway.main as main
+
+    monkeypatch.setenv("OVERLOOK_KEEPER_MAX_TOKENS", "not-an-int")
+    with pytest.raises(ValueError, match="OVERLOOK_KEEPER_MAX_TOKENS must be an integer"):
+        main.create_keeper_config("fixture-model")
+
+    monkeypatch.setenv("OVERLOOK_KEEPER_MAX_TOKENS", "400")
+    monkeypatch.setenv("OVERLOOK_KEEPER_MAX_OUTPUT_TOKENS", "200")
+    with pytest.raises(ValueError, match="must be at least"):
+        main.create_keeper_config("fixture-model")
+
+
+def test_create_narrator_config_reads_environment_and_defaults(monkeypatch):
+    import backend.gateway.main as main
+
+    monkeypatch.delenv("OVERLOOK_NARRATOR_MAX_TOKENS", raising=False)
+    assert main.create_narrator_config("fixture-model").max_tokens == 500
+
+    monkeypatch.setenv("OVERLOOK_NARRATOR_MAX_TOKENS", "2400")
+    config = main.create_narrator_config("fixture-model")
+    assert config.model == "fixture-model"
+    assert config.max_tokens == 2400
+
+    monkeypatch.setenv("OVERLOOK_NARRATOR_MAX_TOKENS", "0")
+    import pytest
+
+    with pytest.raises(ValueError, match="OVERLOOK_NARRATOR_MAX_TOKENS must be greater than zero"):
+        main.create_narrator_config("fixture-model")
+
+
+def test_create_llm_client_supports_provider_configuration(monkeypatch):
+    import backend.gateway.main as main
+
+    monkeypatch.delenv("OVERLOOK_LLM_PROVIDER", raising=False)
+    monkeypatch.setenv("OVERLOOK_LLM_BASE_URL", "http://local.test/v1")
+    monkeypatch.delenv("OVERLOOK_MODEL", raising=False)
+    monkeypatch.delenv("OVERLOOK_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OVERLOOK_OPENAI_KEY", raising=False)
+
+    client = main.create_llm_client()
+    from backend.agents.client import OpenAICompatibleClient
+
+    assert isinstance(client, OpenAICompatibleClient)
+    assert client.config.base_url == "http://local.test/v1"
+    assert client.config.default_model is None
+    assert client.api_key is None
+
+    monkeypatch.setenv("OVERLOOK_MODEL", "fixture-model")
+    configured = main.create_llm_client()
+    assert configured.config.default_model == "fixture-model"
+
+    monkeypatch.setenv("OVERLOOK_LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OVERLOOK_LLM_API_KEY", "router-test-key")
+    router = main.create_llm_client()
+    from backend.agents.client import OpenRouterClient
+
+    assert isinstance(router, OpenRouterClient)
+    assert router.api_key == "router-test-key"
+
+    monkeypatch.setenv("OVERLOOK_LLM_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("OVERLOOK_LLM_BASE_URL", "https://openrouter.ai/api/v1")
+    generic_router = main.create_llm_client()
+    assert isinstance(generic_router, OpenAICompatibleClient)
+    assert not isinstance(generic_router, OpenRouterClient)
+    assert generic_router.api_key == "router-test-key"
+
+
 def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
     import backend.gateway.api as api
 

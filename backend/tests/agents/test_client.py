@@ -6,7 +6,12 @@ import logging
 import httpx
 import pytest
 
-from backend.agents.client import OpenRouterClient, OpenRouterConfig
+from backend.agents.client import (
+    OpenAICompatibleClient,
+    OpenAICompatibleConfig,
+    OpenRouterClient,
+    OpenRouterConfig,
+)
 
 
 @pytest.mark.asyncio
@@ -135,6 +140,63 @@ async def test_rejected_request_logs_request_length_without_content(caplog):
     assert "request_chars=14" in caplog.text
     assert "max_tokens=500" in caplog.text
     assert "private prompt" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_generic_client_requires_model_when_none_is_configured():
+    client = OpenAICompatibleClient(OpenAICompatibleConfig(max_retries=1))
+    with pytest.raises(ValueError, match="No model configured"):
+        await client.chat_completion(
+            [{"role": "user", "content": "hello"}], trace_id="missing-model"
+        )
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_generic_client_supports_local_endpoint_without_auth_or_reasoning():
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers.get("Authorization")
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+            },
+        )
+
+    config = OpenAICompatibleConfig(
+        base_url="http://local.test/v1",
+        default_model="test-local-model",
+        max_retries=1,
+    )
+    client = OpenAICompatibleClient(config)
+    client._client = httpx.AsyncClient(
+        base_url=config.base_url,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        result = await client.chat_completion(
+            [{"role": "user", "content": "hello"}],
+            trace_id="local-trace",
+            reasoning={"enabled": False},
+        )
+    finally:
+        await client.close()
+
+    assert result.content == "ok"
+    assert result.prompt_tokens == 3
+    assert result.completion_tokens == 2
+    assert result.cost_usd == 0.0
+    assert captured["url"] == "http://local.test/v1/chat/completions"
+    assert captured["authorization"] is None
+    sent_payload = captured["payload"]
+    assert isinstance(sent_payload, dict)
+    assert sent_payload["model"] == "test-local-model"
+    assert "reasoning" not in sent_payload
 
 
 @pytest.mark.asyncio

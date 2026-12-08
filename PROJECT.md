@@ -407,3 +407,18 @@ multi-model routing experiments (lie-mode NPCs on different models, etc.).
    2 endings) — it will drive every schema decision.
 5. Write the first engine tests: revelation gating, knowledge-set updates,
    split-party perception, replay equality.
+
+---
+
+## 12. Follow-up Investigations
+
+- **Local inference efficiency:** Recent Narrator calls used roughly 2,700 prompt
+  tokens and up to 2,400 generated tokens per character, sometimes reaching the
+  output cap without returning prose. Investigate tighter event selection and
+  total-output constraints, local-model reasoning controls, and finite per-agent
+  budgets. Preserve concurrent per-player narration; compare changes using
+  scenario evals and trace data.
+- **Provider/model comparison:** Evaluate local Mellum and Qwen models alongside
+  OpenRouter on representative Keeper, Voices, and Narrator tasks. Track valid
+  proposals, usable narration, latency, token use, and truncation to separate
+  model/prompt behavior from server configuration.

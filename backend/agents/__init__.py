@@ -12,13 +12,24 @@ validates and applies. No agent ever mutates state directly.
 
 from __future__ import annotations
 
-from backend.agents.client import LLMCallResult, OpenRouterClient
+from backend.agents.client import (
+    LLMCallResult,
+    LLMClient,
+    OpenAICompatibleClient,
+    OpenAICompatibleConfig,
+    OpenRouterClient,
+    OpenRouterConfig,
+)
 from backend.agents.keeper.llm_keeper import KeeperProposal, LLMKeeper
 from backend.agents.keeper.scripted import ScriptedKeeper
 
 __all__ = [
     "LLMCallResult",
+    "LLMClient",
+    "OpenAICompatibleClient",
+    "OpenAICompatibleConfig",
     "OpenRouterClient",
+    "OpenRouterConfig",
     "KeeperProposal",
     "LLMKeeper",
     "ScriptedKeeper",

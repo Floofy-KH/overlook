@@ -45,7 +45,15 @@ def test_named_lobby_and_private_round_barrier(tmp_path, monkeypatch):
     )
     assert client.post(f"/sessions/{sid}/rounds/1/resolve", json={"intents": {}}).status_code == 410
 
-    async def resolve(session_id, session_store, *, keeper, player_intents):
+    async def resolve(
+        session_id,
+        session_store,
+        *,
+        keeper,
+        player_intents,
+        voices=None,
+        narrator=None,
+    ):
         assert len(player_intents) == 2
         assert "Secret for Alice" in player_intents.values()
         assert "Secret for Bob" in player_intents.values()

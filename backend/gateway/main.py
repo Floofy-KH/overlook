@@ -2,16 +2,19 @@
 
 Wires together:
 - session store + event store (SQLite WAL)
-- LLM Keeper agent (OpenRouter)
+- LLM Keeper, Voices, and Narrator agents (configured OpenAI-compatible provider)
 - FastAPI app: session CRUD, intent resolution, WebSocket fan-out
+
+Configure the provider with OVERLOOK_LLM_PROVIDER, OVERLOOK_LLM_BASE_URL,
+OVERLOOK_LLM_API_KEY, and OVERLOOK_MODEL (or put them in a root .env file).
 
 Run:
 
-    OVERLOOK_OPENAI_KEY=... .venv/Scripts/python -m backend.gateway.main
+    uv run python -m backend.gateway.main
 
 or via Uvicorn's application factory:
 
-    OVERLOOK_OPENAI_KEY=... uvicorn backend.gateway.main:create_asgi_app --factory
+    uv run uvicorn backend.gateway.main:create_asgi_app --factory
 """
 
 from __future__ import annotations
@@ -20,10 +23,19 @@ import json
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from backend.agents.client import (
+    OpenAICompatibleClient,
+    OpenAICompatibleConfig,
+    OpenRouterClient,
+    OpenRouterConfig,
+)
 from backend.agents.keeper.llm_keeper import LLMKeeper, LLMKeeperConfig
+from backend.agents.narrator.narrator import Narrator, NarratorConfig
+from backend.agents.voices.voices import NPCVoices, NPCVoicesConfig
 from backend.engine.models import CharacterId, PlayerId, SessionId
 from backend.engine.models.events import PlayerJoinedEvent
 from backend.engine.persistence import create_event_store
@@ -41,6 +53,72 @@ DEFAULT_DB_PATH = Path("overlook.db")
 DEFAULT_SCENARIO_PATH = Path("backend/scenarios/m1_test.yaml")
 
 
+def _read_positive_int_setting(name: str, default: int) -> int:
+    """Read an integer environment setting and reject invalid values clearly."""
+    raw_value = os.getenv(name)
+    if raw_value is None:
+        return default
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw_value!r}") from exc
+    if value <= 0:
+        raise ValueError(f"{name} must be greater than zero, got {value}")
+    return value
+
+
+def create_keeper_config(model: str) -> LLMKeeperConfig:
+    """Build Keeper token/retry budgets from environment settings."""
+    max_tokens = _read_positive_int_setting("OVERLOOK_KEEPER_MAX_TOKENS", 400)
+    max_output_tokens = _read_positive_int_setting("OVERLOOK_KEEPER_MAX_OUTPUT_TOKENS", 1200)
+    max_continuations = _read_positive_int_setting("OVERLOOK_KEEPER_MAX_CONTINUATIONS", 2)
+    if max_output_tokens < max_tokens:
+        raise ValueError(
+            "OVERLOOK_KEEPER_MAX_OUTPUT_TOKENS must be at least OVERLOOK_KEEPER_MAX_TOKENS"
+        )
+    return LLMKeeperConfig(
+        model=model,
+        max_tokens=max_tokens,
+        max_output_tokens=max_output_tokens,
+        max_continuations=max_continuations,
+        max_retries=3,
+    )
+
+
+def create_narrator_config(model: str) -> NarratorConfig:
+    """Build Narrator settings from environment variables."""
+    return NarratorConfig(
+        model=model,
+        max_tokens=_read_positive_int_setting("OVERLOOK_NARRATOR_MAX_TOKENS", 500),
+    )
+
+
+def create_llm_client():
+    """Construct the configured OpenAI-compatible client for gateway agents."""
+    provider = os.getenv("OVERLOOK_LLM_PROVIDER", "openai-compatible").strip().lower()
+    model = os.getenv("OVERLOOK_MODEL")
+    base_url = os.getenv("OVERLOOK_LLM_BASE_URL")
+    api_key = os.getenv("OVERLOOK_LLM_API_KEY")
+    if provider == "openrouter":
+        api_key = api_key or os.getenv("OVERLOOK_OPENAI_KEY")
+        defaults = OpenRouterConfig()
+        config = OpenRouterConfig(
+            api_key=api_key,
+            base_url=base_url or defaults.base_url,
+            default_model=model or defaults.default_model,
+        )
+        return OpenRouterClient(config)
+    if provider in {"openai-compatible", "openai_compatible", "local"}:
+        defaults = OpenAICompatibleConfig()
+        config = OpenAICompatibleConfig(
+            api_key=api_key,
+            base_url=base_url or defaults.base_url,
+            default_model=model or defaults.default_model,
+        )
+        return OpenAICompatibleClient(config)
+    raise ValueError("OVERLOOK_LLM_PROVIDER must be 'openrouter' or 'openai-compatible'")
+
+
 def build_app(
     *,
     db_path: Path | str = DEFAULT_DB_PATH,
@@ -51,6 +129,8 @@ def build_app(
 
     Returns ``(app, session_store, keeper)`` for testing / inspection.
     """
+    # Load optional project-root .env settings without overriding the process env.
+    load_dotenv(override=False)
     db_path = Path(db_path)
     scenario_path = Path(scenario_path)
 
@@ -67,14 +147,31 @@ def build_app(
     )
 
     if keeper is None:
-        keeper = LLMKeeper(
-            config=LLMKeeperConfig(
-                model=os.getenv("OVERLOOK_MODEL", "openrouter/auto"),
-                max_retries=3,
-            )
+        client = create_llm_client()
+        model = os.getenv("OVERLOOK_MODEL") or client.config.default_model
+        if not model:
+            raise ValueError("OVERLOOK_MODEL must be set when using the openai-compatible provider")
+        keeper = LLMKeeper(client=client, config=create_keeper_config(model))
+        # Use the same provider/endpoint for every agent so local-only setup works
+        # throughout a round, not just while the Keeper interprets player intent.
+        voices = NPCVoices(
+            client=create_llm_client(),
+            config=NPCVoicesConfig(model=model),
         )
+        narrator = Narrator(
+            client=create_llm_client(),
+            config=create_narrator_config(model),
+        )
+    else:
+        voices = None
+        narrator = None
 
-    app = create_app(session_store=session_store, keeper=keeper)
+    app = create_app(
+        session_store=session_store,
+        keeper=keeper,
+        voices=voices,
+        narrator=narrator,
+    )
 
     # Attach shared objects for the WebSocket route and dependency access.
     app.state.session_store = session_store  # type: ignore[attr-defined]
