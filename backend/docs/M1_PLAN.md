@@ -1,4 +1,9 @@
-# M1 Implementation Plan — Playable Substrate, No LLM
+# Archived: M1 Implementation Plan — Playable Substrate, No LLM
+
+> Historical implementation checklist. The repository has progressed through
+> the M1 substrate and subsequent LLM, multiplayer, and UI work. This document
+> is retained as design history; see `PROJECT.md` §9 for the active roadmap.
+
 
 **Goal:** Engine + action/event contract + round loop driven by a **scripted dumb keeper**. Two local simulated players. One tiny scenario skeleton proves: split-party scenes, knowledge asymmetry, revelation DAG gating, hotel economy, replay from event log. Exit criterion: a human can "play" a scripted scenario end-to-end via engine API calls.
 

@@ -344,39 +344,66 @@ Proposal = KeeperActionProposals | NarrationDraft | DialogueLine  # strict schem
 
 ---
 
-## 9. Milestones (open-ended project; reorder with care)
+## 9. Roadmap (status as of 2026-12-16)
 
-**M1 — Playable substrate, no LLM.**
-Engine + action/event contract + round loop driven by a *scripted* dumb
-keeper. Two local simulated players. One tiny scenario skeleton proves:
-split-party scenes, knowledge asymmetry, revelation DAG gating, hotel economy,
-replay from the event log. The scripted keeper forces precise definition of
-the intent-resolution contract the LLM keeper will plug into. Exit criterion:
-a human can "play" a scripted scenario end-to-end via engine API calls.
+The original M1–M5 sequence is a guide, not a claim about current status. The
+repository now contains the event-sourced engine and scenario tests (M1), an
+LLM Keeper and provider wrapper (M2), and the multiplayer web experience,
+Voices, and Narrator (M3). These are implemented capabilities; keep their
+invariants covered by tests as the project evolves. `backend/docs/M1_PLAN.md`
+is retained as the original implementation checklist, not the active roadmap.
 
-**M2 — LLM Keeper replaces the script.**
-Same two-player test, now with intent parsing, proposal/validation loop,
-bounded retries on structured errors. One working interrogation scene
-end-to-end. Thin OpenRouter wrapper with cost/token/trace accounting lands here.
+### Current priority — reliability and evaluation baseline
 
-**M3 — Web UI + Voices + Narrator.**
-React SPA, websocket streaming, per-player filtered narration. NPC Voices
-with knowledge slices + belief modes. Narrator with entity-scan guard.
+Before adding more agent behavior, make the existing end-to-end loop measurable
+and robust. Execute these steps in order:
 
-**M3v2 — UI/UX refinement (working label).**
-An open-ended, iterative pass to tidy and improve the existing player and
-Keeper experiences. Details and scope will emerge as we work through it;
-this is a small bridge before M4, not a new architectural phase.
+1. **Establish a clean baseline.** Run the complete backend and frontend test,
+lint, type-check, and build commands in `AGENTS.md`; resolve failures before
+using results to compare future work. Verify engine purity, replay equality,
+projection privacy, and multiplayer delivery remain covered.
+2. **Create repeatable end-to-end evaluations.** Use scenario-driven playthroughs
+to exercise player intents → Keeper proposal/validation → event application →
+personalized narration. Include invalid proposals, split-party knowledge,
+knowledge sharing, and deterministic replay. Keep assertions on game facts and
+privacy deterministic; treat prose quality as a separately scored outcome.
+3. **Measure model/provider behavior.** Compare local Mellum and Qwen with
+OpenRouter on a fixed set of Keeper, Voice, and Narrator tasks. Record model and
+configuration, valid proposal rate, usable narration rate, truncation, latency,
+tokens, and cost where available. Do not draw conclusions from unmatched
+prompts or server settings.
+4. **Reduce Narrator waste based on measurements.** Test tighter event selection
+and finite output budgets against the same cases. Preserve concurrent
+per-player narration and personalized projections. Keep a change only if it
+improves usable narration or resource use without degrading privacy or
+scenario outcomes.
+5. **Play-test and prioritize UX issues.** Run sessions with 2–4 players; note
+confusion around submitting, waiting, reconnecting, privacy, and round
+resolution. Fix the most session-disruptive issues rather than expanding the
+UI spec speculatively.
 
-**M4 — MLOps pass.**
-Full tracing (JSON-lines → Langfuse migration), replay debugger ("re-run
-failed trace with different model/prompt"), per-scenario eval suites as CI,
-model-swap regression workflow via OpenRouter.
+**Exit criteria for this pass:** repeatable checks produce comparable results;
+scenario correctness, replay, and projection privacy stay green; model/provider
+results are recorded with enough context to reproduce; narration failures and
+UX friction have a prioritized follow-up list. Do not make a hosted tracing
+service or new infrastructure a prerequisite.
 
-**M5 — The magic layer.**
-Hotel actor autonomy with tension pacing, dream/hallucination interludes
-(non-canonical agent), deduction validation ("clue logician"), scenario 2–3,
-multi-model routing experiments (lie-mode NPCs on different models, etc.).
+### Next — scenario breadth and content
+
+Once the baseline is stable, add a second compact scenario that tests a distinct
+investigation path and expands the regression corpus. Keep scenario truth fixed
+in authored files and evaluate it through the same engine and projection
+contracts. Then revisit the M5 ideas—hotel autonomy/tension pacing,
+non-canonical dream interludes, deduction validation, and multi-model routing—
+one at a time, only when an evaluation can demonstrate their behavior and
+failure modes.
+
+### Deferred
+
+- A replay debugger and richer per-scenario CI evaluation are worthwhile after
+the baseline tasks are established; retain JSON-lines tracing for now.
+- Do not adopt pydantic-ai, Langfuse, or other new infrastructure merely to
+advance a milestone label. Follow the phased-upgrade constraints in `AGENTS.md`.
 
 ---
 
@@ -399,26 +426,31 @@ multi-model routing experiments (lie-mode NPCs on different models, etc.).
 
 ## 11. Immediate Next Steps
 
-1. Init repo, uv workspace, Ruff/pytest scaffolding, `backend/engine` package.
-2. Draft core Pydantic models: `GameState`, `Event`, `ActionDraft`,
-   `ValidatedAction`, `CharacterSheet`, `LoreFact`, projection types.
-3. Implement event-sourcing fold + SQLite persistence.
-4. Draft the M1 mini-scenario (one floor, 4 rooms, 2 characters, 5 lore facts,
-   2 endings) — it will drive every schema decision.
-5. Write the first engine tests: revelation gating, knowledge-set updates,
-   split-party perception, replay equality.
+The kickoff checklist below has been superseded by the current repository state.
+Use the ordered reliability/evaluation priorities in §9:
 
+1. Run and record the required backend/frontend checks; fix any failures.
+2. Extend scenario-driven integration coverage into repeatable evaluations of
+the Keeper-to-engine-to-personalized-narration path.
+3. Compare local Mellum/Qwen and OpenRouter on matched tasks, including
+validity, usability, latency, tokens, cost, and truncation.
+4. Use those results to tune Narrator event selection and output budgets while
+preserving concurrent calls and projection privacy.
+5. Play-test the multiplayer flow and turn observed high-impact friction into
+a short, prioritized UI backlog.
 ---
 
 ## 12. Follow-up Investigations
 
-- **Local inference efficiency:** Recent Narrator calls used roughly 2,700 prompt
-  tokens and up to 2,400 generated tokens per character, sometimes reaching the
-  output cap without returning prose. Investigate tighter event selection and
-  total-output constraints, local-model reasoning controls, and finite per-agent
-  budgets. Preserve concurrent per-player narration; compare changes using
-  scenario evals and trace data.
-- **Provider/model comparison:** Evaluate local Mellum and Qwen models alongside
-  OpenRouter on representative Keeper, Voices, and Narrator tasks. Track valid
-  proposals, usable narration, latency, token use, and truncation to separate
-  model/prompt behavior from server configuration.
+These are active measurement questions, not assumptions about the root cause:
+
+- **Local inference efficiency:** Earlier Narrator investigations reported
+  roughly 2,700 prompt tokens and up to 2,400 generated tokens per character,
+  with some calls reaching the output cap without prose. Re-measure on a fixed
+  task set; test event selection, output budgets, and local reasoning controls
+  independently. Preserve concurrent per-player narration.
+- **Provider/model comparison:** Compare local Mellum and Qwen with OpenRouter
+  using matched Keeper, Voices, and Narrator prompts and scenario inputs. Track
+  valid proposals, usable narration, latency, token use, cost where available,
+  and truncation; record server context/configuration to separate model,
+  prompt, and serving effects.
