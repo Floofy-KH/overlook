@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import UTC, datetime
@@ -268,9 +269,15 @@ def score_run(
     dimension_means = {
         dimension: round(total / case_count, 2) for dimension, total in dimension_totals.items()
     }
+    input_fingerprint = hashlib.sha256(
+        json.dumps(inputs, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    ).hexdigest()
     report: dict[str, Any] = {
         "schema_version": 1,
         "scenario_id": inputs.get("scenario_id"),
+        "input_fingerprint": input_fingerprint,
         "model": model,
         "configuration": configuration,
         "reviewer": reviewer,
@@ -280,13 +287,26 @@ def score_run(
         "cases": scored_cases,
     }
     if baseline is not None:
+        if baseline.get("scenario_id") != inputs.get("scenario_id"):
+            raise ValueError("Baseline report must use the same scenario as prepared inputs")
+        if baseline.get("input_fingerprint") != input_fingerprint:
+            raise ValueError("Baseline report must use the exact same prepared inputs")
+        baseline_cases = _case_map(baseline, "baseline report")
+        if set(baseline_cases) != expected_ids:
+            raise ValueError("Baseline report must contain exactly the prepared input case_ids")
         base_means = baseline.get("dimension_means")
         base_overall = baseline.get("overall_mean")
-        if not isinstance(base_means, dict) or not isinstance(base_overall, (int, float)):
+        if (
+            not isinstance(base_means, dict)
+            or isinstance(base_overall, bool)
+            or not isinstance(base_overall, (int, float))
+            or not 1 <= base_overall <= 5
+        ):
             raise ValueError("Baseline report does not contain valid aggregate scores")
         if set(base_means) != set(DIMENSIONS) or any(
             isinstance(base_means[dimension], bool)
             or not isinstance(base_means[dimension], (int, float))
+            or not 1 <= base_means[dimension] <= 5
             for dimension in DIMENSIONS
         ):
             raise ValueError("Baseline dimensions do not contain valid rubric scores")

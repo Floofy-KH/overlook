@@ -50,8 +50,10 @@ criterion descriptions are included in the case file):
 - **Grounding:** supplied events/allowed detail are used without unsupported facts.
 
 Keep review notes and any suspected unsupported fact with the rating artifacts; rubric scores are
-comparative human judgments, not truth/privacy assertions. The separate deterministic integration
-tests remain authoritative for correctness, privacy, and replay.
+comparative human judgments, not truth/privacy assertions. Even continuity and grounding ratings
+are subjective prose judgments: they do not assert correctness or privacy, and must never replace
+or gate the deterministic checks. The separate deterministic integration tests remain authoritative
+for correctness, privacy, and replay.
 
 Save ratings in a JSON file with one complete score set per case:
 
@@ -93,11 +95,43 @@ uv run python -m backend.evals.narrator_quality score \
   --output /tmp/candidate-a-report.json
 ```
 
-To compare with a prior scored report, pass `--baseline /path/to/baseline-report.json`. The
-report records mean score deltas; do not treat small subjective differences as statistically
-significant. For model comparisons, preserve the same prompt, inputs, ratings protocol, and
-configuration where possible. Do not commit generated prose or reports unless they are
-intentionally curated as durable evaluation artifacts.
+To compare with a prior scored report, pass `--baseline /path/to/baseline-report.json`. A
+repeatable paired workflow is:
+
+1. Prepare the fixed inputs once and give this exact file to both candidates.
+2. Generate and save each candidate's prose separately; record the model, prompt revision,
+   generation settings, and serving settings in each response file's `configuration`.
+3. Have reviewers score the candidates using the same rubric and protocol, blind to candidate
+   identity where practical. Keep separate ratings JSON files and review notes.
+4. Score the baseline first, then score the candidate against that report:
+
+```bash
+uv run python -m backend.evals.narrator_quality score \
+  --inputs /tmp/narrator-inputs.json \
+  --responses /tmp/baseline.json \
+  --ratings /tmp/baseline-ratings.json \
+  --output /tmp/baseline-report.json
+
+uv run python -m backend.evals.narrator_quality score \
+  --inputs /tmp/narrator-inputs.json \
+  --responses /tmp/candidate.json \
+  --ratings /tmp/candidate-ratings.json \
+  --baseline /tmp/baseline-report.json \
+  --output /tmp/candidate-report.json
+```
+
+The report records mean score deltas and a SHA-256 fingerprint of the exact prepared input
+artifact; baseline comparison rejects reports from different prepared inputs or case sets. Do not
+treat small subjective differences as statistically significant. For model comparisons, preserve
+the exact prepared input file, ratings protocol, and serving configuration where possible. For
+prompt comparisons, keep the committed case set and scenario facts fixed, prepare and retain the
+exact input artifact for each prompt revision, and compare only matched cases with the same review
+protocol; record that prompt revision in the response configuration. Score each prompt revision
+against its own exact-input baseline report rather than comparing unmatched aggregates. Run
+deterministic coverage separately with
+`uv run pytest backend/tests/integration/test_m1_scenario.py`; run the quality harness tests with
+`uv run pytest backend/tests/evals/test_narrator_quality.py`. Do not commit generated prose or
+reports unless they are intentionally curated as durable evaluation artifacts.
 
 This is a small M1 Narrator sample and a repeatable human-scoring harness, not automated prose
 judging or a comprehensive model/provider benchmark. Correctness regression, model/provider

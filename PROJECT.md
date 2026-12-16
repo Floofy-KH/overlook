@@ -362,11 +362,21 @@ and robust. Execute these steps in order:
 lint, type-check, and build commands in `AGENTS.md`; resolve failures before
 using results to compare future work. Verify engine purity, replay equality,
 projection privacy, and multiplayer delivery remain covered.
-2. **Create repeatable end-to-end evaluations.** Use scenario-driven playthroughs
-to exercise player intents → Keeper proposal/validation → event application →
-personalized narration. Include invalid proposals, split-party knowledge,
-knowledge sharing, and deterministic replay. Keep assertions on game facts and
-privacy deterministic; treat prose quality as a separately scored outcome.
+2. **Create repeatable end-to-end evaluations.** This baseline is implemented
+with fixed offline inputs and deterministic clients. Run
+`uv run pytest backend/tests/integration/test_m1_scenario.py backend/tests/evals/test_narrator_quality.py`
+for its focused coverage, or `uv run pytest backend/` for the full backend suite.
+The integration tests in `backend/tests/integration/test_m1_scenario.py` exercise
+invalid-proposal retry and retry exhaustion, split-party privacy, explicit
+knowledge sharing after reunion, persisted event replay equality, and
+per-character Narrator projections/prose. `backend/evals/README.md` documents
+the opt-in prose evaluation: prepare the committed cases in
+`backend/evals/narrator_m1_cases.json` against `backend/scenarios/m1_test.yaml`,
+then review saved model prose against the same fixed prompts and human rubric.
+That workflow is offline and deterministic for input preparation and scoring;
+model generation is a separate, explicitly recorded step. Keep assertions on
+game facts and privacy deterministic; score prose separately, without treating
+rubric ratings as correctness or privacy checks.
 3. **Measure model/provider behavior.** Compare local Mellum and Qwen with
 OpenRouter on a fixed set of Keeper, Voice, and Narrator tasks. Record model and
 configuration, valid proposal rate, usable narration rate, truncation, latency,

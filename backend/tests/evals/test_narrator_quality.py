@@ -79,11 +79,14 @@ def test_prepared_prompts_are_repeatable(tmp_path: Path) -> None:
 def test_score_run_reports_rubric_means_and_baseline_deltas(tmp_path: Path) -> None:
     inputs = _prepared_inputs(tmp_path)
     responses, ratings = _score_documents(inputs)
-    baseline = {
-        "model": "previous-model",
-        "overall_mean": 3.0,
-        "dimension_means": dict.fromkeys(DIMENSIONS, 3.0),
+    baseline_ratings = {
+        "reviewer": "blind-reviewer",
+        "cases": [
+            {"case_id": case["case_id"], "scores": dict.fromkeys(DIMENSIONS, 3)}
+            for case in inputs["cases"]
+        ],
     }
+    baseline = score_run(inputs, {**responses, "model": "previous-model"}, baseline_ratings)
 
     report = score_run(inputs, responses, ratings, baseline)
 
@@ -110,3 +113,42 @@ def test_score_run_requires_exact_prepared_case_ids(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="exactly the prepared input case_ids"):
         score_run(inputs, responses, ratings)
+
+
+def test_score_run_requires_exact_baseline_inputs(tmp_path: Path) -> None:
+    inputs = _prepared_inputs(tmp_path)
+    responses, ratings = _score_documents(inputs)
+    baseline_ratings = {
+        "reviewer": "baseline-reviewer",
+        "cases": [
+            {"case_id": case["case_id"], "scores": dict.fromkeys(DIMENSIONS, 3)}
+            for case in inputs["cases"]
+        ],
+    }
+    baseline_report = score_run(inputs, responses, baseline_ratings)
+    changed_inputs = {**inputs, "cases": list(reversed(inputs["cases"]))}
+
+    with pytest.raises(ValueError, match="exact same prepared inputs"):
+        score_run(changed_inputs, responses, ratings, baseline_report)
+
+
+def test_score_run_rejects_unmatched_or_invalid_baseline(tmp_path: Path) -> None:
+    inputs = _prepared_inputs(tmp_path)
+    responses, ratings = _score_documents(inputs)
+    baseline_ratings = {
+        "reviewer": "baseline-reviewer",
+        "cases": [
+            {"case_id": case["case_id"], "scores": dict.fromkeys(DIMENSIONS, 4)}
+            for case in inputs["cases"]
+        ],
+    }
+    baseline = score_run(inputs, responses, baseline_ratings)
+    baseline["cases"] = [{"case_id": "unmatched-case"}]
+
+    with pytest.raises(ValueError, match="exactly the prepared input case_ids"):
+        score_run(inputs, responses, ratings, baseline)
+
+    baseline["cases"] = [{"case_id": case["case_id"]} for case in inputs["cases"]]
+    baseline["overall_mean"] = 5.5
+    with pytest.raises(ValueError, match="valid aggregate scores"):
+        score_run(inputs, responses, ratings, baseline)
