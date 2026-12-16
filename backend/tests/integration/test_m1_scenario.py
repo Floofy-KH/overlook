@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from backend.agents.client import LLMCallResult
+from backend.agents.keeper.llm_keeper import LLMKeeper
+from backend.agents.narrator import Narrator
 from backend.engine.events import fold_events
-from backend.engine.models import (
-    new_session_id,
-)
+from backend.engine.models import CharacterId, new_session_id
+from backend.engine.models.events import MoveEvent
 from backend.engine.persistence import create_event_store
 from backend.engine.projections import build_projection, validate_projection_no_leaks
 from backend.gateway.persistence import create_session_store
@@ -681,6 +684,159 @@ class TestM1FullPlaythrough:
         assert final_state.is_active
         assert len(final_state.characters) == 2
         assert final_state.session_id == session_id
+
+
+class _ScenarioRoundClient:
+    """Deterministic offline LLM client for the async M1 scenario round."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[dict[str, str]]]] = []
+
+    async def chat_completion(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        trace_id: str,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
+        call_type: str = "llm",
+        reasoning: dict[str, Any] | None = None,
+    ) -> LLMCallResult:
+        self.calls.append((call_type, messages))
+        system = messages[0]["content"]
+        user = messages[-1]["content"]
+
+        if "translate the player's stated intent into exactly one structured" in system:
+            response = self._proposal_for(user)
+        elif "You are the Keeper narrating" in system:
+            response = "The movement is completed without incident."
+        elif "You are the Narrator for a 1970s cosmic-horror" in system:
+            target = system.split("TARGET CHARACTER: ", 1)[1].split(" at ", 1)[0]
+            response = f"{target} hears the hotel's old pipes tick behind the walls."
+        else:
+            raise AssertionError(f"Unexpected scenario LLM prompt: {system[:120]}")
+
+        return LLMCallResult(
+            content=response,
+            model=model or "deterministic-scenario-test",
+            trace_id=trace_id,
+            prompt_tokens=1,
+            completion_tokens=1,
+            total_tokens=2,
+            cost_usd=0.0,
+            latency_ms=0.0,
+            attempts=1,
+            finish_reason="stop",
+            raw_response={},
+        )
+
+    @staticmethod
+    def _proposal_for(user_prompt: str) -> str:
+        if "Move north from the lobby into the dining room." in user_prompt:
+            target_id = "dining"
+        elif "Move through the hallway from room 101." in user_prompt:
+            target_id = "hallway"
+        else:
+            raise AssertionError(f"Unexpected M1 player intent: {user_prompt[:180]}")
+        return (
+            '{"action_type":"move","target_id":"'
+            + target_id
+            + '","elaboration":"Move as requested","parameters":{}}'
+        )
+
+    @property
+    def stats(self) -> dict[str, int | float]:
+        return {"total_calls": len(self.calls), "total_tokens": len(self.calls) * 2}
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_m1_async_scenario_round_uses_keeper_and_personalized_narration(tmp_path):
+    """Run M1 player intents through real async Keeper, resolution, and Narrator agents offline."""
+    scenario = load_scenario(Path("backend/scenarios/m1_test.yaml"))
+    state = initialize_state(scenario, new_session_id())
+    session_id = state.session_id
+    db_path = tmp_path / "m1_async_round.db"
+    event_store = create_event_store(db_path=db_path, snapshot_interval=5, wal_mode=True)
+    session_store = create_session_store(db_path=db_path, event_store=event_store)
+    session_store.save_game_state(state)
+
+    alex_id = CharacterId("char_alex")
+    morgan_id = CharacterId("char_morgan")
+    client = _ScenarioRoundClient()
+    keeper = LLMKeeper(client=client)
+    narrator = Narrator(client=client)
+    round_loop = RoundLoop(session_store=session_store, keeper=keeper, narrator=narrator)
+
+    result = await round_loop.run_round_async(
+        session_id,
+        player_intents={
+            alex_id: "Move north from the lobby into the dining room.",
+            morgan_id: "Move through the hallway from room 101.",
+        },
+    )
+
+    assert result.success, result.errors
+    assert result.round_number == 1
+    assert result.narration is not None
+    moves = [event for event in result.narration.events if isinstance(event, MoveEvent)]
+    assert {event.actor_id for event in moves} == {alex_id, morgan_id}
+    assert {event.target_id for event in moves} == {"dining", "hallway"}
+
+    persisted_state = session_store.load_game_state(session_id)
+    assert persisted_state is not None
+    assert persisted_state.round_number == 1
+    assert persisted_state.characters[alex_id].location.room_id == "dining"
+    assert persisted_state.characters[morgan_id].location.room_id == "hallway"
+    persisted_events = session_store.get_event_store().load_events(session_id)
+    assert any(isinstance(event, MoveEvent) for event in persisted_events)
+
+    character_narrations = result.narration.character_narrations
+    assert set(character_narrations) == {alex_id, morgan_id}
+    assert "Alex Chen" in character_narrations[alex_id].prose_summary
+    assert "Morgan Vance" in character_narrations[morgan_id].prose_summary
+    assert (
+        character_narrations[alex_id].prose_summary != character_narrations[morgan_id].prose_summary
+    )
+
+    proposal_prompts = [
+        messages
+        for call_type, messages in client.calls
+        if "translate the player's stated intent into exactly one structured"
+        in messages[0]["content"]
+    ]
+    narrator_prompts = [
+        messages
+        for call_type, messages in client.calls
+        if "You are the Narrator for a 1970s cosmic-horror" in messages[0]["content"]
+    ]
+    outcome_prompts = [
+        messages
+        for call_type, messages in client.calls
+        if "You are the Keeper narrating" in messages[0]["content"]
+    ]
+    assert len(proposal_prompts) == 2
+    assert len(outcome_prompts) == 2
+    assert len(narrator_prompts) == 2
+    alex_prompt = next(
+        messages[-1]["content"]
+        for messages in proposal_prompts
+        if "char_alex" in messages[-1]["content"]
+    )
+    morgan_prompt = next(
+        messages[-1]["content"]
+        for messages in proposal_prompts
+        if "char_morgan" in messages[-1]["content"]
+    )
+    assert "Guest Ledger (id=guest_ledger" in alex_prompt
+    assert "Guest Diary (id=guest_diary" not in alex_prompt
+    assert "Guest Diary (id=guest_diary" in morgan_prompt
+    assert "Guest Ledger (id=guest_ledger" not in morgan_prompt
+    assert state.round_number == 0
 
 
 if __name__ == "__main__":
