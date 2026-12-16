@@ -224,14 +224,11 @@ def _validate_examine(
     accessible = True
     lore_facts_revealed = []
 
-    # If examining a prop
+    # Resolve scenario-defined props and rooms by ID, not by naming convention.
     target_id_str = str(target_id)
-    if target_id_str.startswith("prop_") or target_id_str.startswith("PropId("):
-        prop_id = PropId(target_id_str)
-        prop = state.get_prop(prop_id)
-        if not prop:
-            return [ValidationError(f"Prop {prop_id} not found", "target_id", target_id)]
-
+    prop_id = PropId(target_id_str)
+    prop = state.get_prop(prop_id)
+    if prop is not None:
         # Check if prop is in current room or carried
         if prop.room_id != actor.location.room_id and prop.carrier_id != actor.character_id:
             accessible = False
@@ -247,10 +244,13 @@ def _validate_examine(
             ]
 
         lore_facts_revealed = prop.lore_fact_ids
-
-    # If examining a room
-    elif target_id_str.startswith("room_") or target_id_str.startswith("RoomId("):
+    else:
         room_id = RoomId(target_id_str)
+        room = state.get_room(room_id)
+        if room is None:
+            return [
+                ValidationError(f"Examinable target {target_id} not found", "target_id", target_id)
+            ]
         if room_id != actor.location.room_id:
             accessible = False
             return [

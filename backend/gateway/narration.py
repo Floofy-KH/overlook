@@ -19,6 +19,7 @@ from ..engine.models import (
     GameState,
     IntercomEvent,
     KnowledgeGainedEvent,
+    KnowledgeSharedEvent,
     LockDoorEvent,
     MoveEvent,
     NightAdvanceEvent,
@@ -169,7 +170,7 @@ def _filter_witnessed_events(events: list[GameEvent], character_id: CharacterId)
         recipients.update(getattr(event, "to_ids", []))
         recipients.update(
             getattr(event, field, None)
-            for field in ("target_id", "character_id", "reader_id")
+            for field in ("target_id", "character_id", "reader_id", "from_id", "to_id")
             if getattr(event, field, None) is not None
         )
         if character_id in recipients or character_id == actor_id:
@@ -204,6 +205,13 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     }:
         return "A private interaction occurred."
     if isinstance(event, WhisperEvent | ShowThingEvent) and character_id != event.target_id:
+        return "A private event occurred."
+    if isinstance(event, KnowledgeSharedEvent) and character_id not in {
+        event.from_id,
+        event.to_id,
+    }:
+        return "A private interaction occurred."
+    if isinstance(event, KnowledgeGainedEvent) and character_id != event.character_id:
         return "A private event occurred."
 
     if isinstance(event, MoveEvent):

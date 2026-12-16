@@ -18,9 +18,16 @@ from backend.agents.keeper.llm_keeper import LLMKeeper
 from backend.agents.narrator import Narrator
 from backend.engine.events import fold_events
 from backend.engine.models import CharacterId, new_session_id
-from backend.engine.models.events import MoveEvent
+from backend.engine.models.events import (
+    ExamineEvent,
+    KnowledgeGainedEvent,
+    KnowledgeSharedEvent,
+    MoveEvent,
+    TalkEvent,
+)
 from backend.engine.persistence import create_event_store
 from backend.engine.projections import build_projection, validate_projection_no_leaks
+from backend.gateway.narration import NarrationPayload
 from backend.gateway.persistence import create_session_store
 from backend.gateway.rounds import RoundLoop
 from backend.scenarios.loader import initialize_state, load_scenario
@@ -689,8 +696,9 @@ class TestM1FullPlaythrough:
 class _ScenarioRoundClient:
     """Deterministic offline LLM client for the async M1 scenario round."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, exhaust_retries: bool = False) -> None:
         self.calls: list[tuple[str, list[dict[str, str]]]] = []
+        self.exhaust_retries = exhaust_retries
 
     async def chat_completion(
         self,
@@ -709,7 +717,7 @@ class _ScenarioRoundClient:
         user = messages[-1]["content"]
 
         if "translate the player's stated intent into exactly one structured" in system:
-            response = self._proposal_for(user)
+            response = self._proposal_for(user, exhaust_retries=self.exhaust_retries)
         elif "You are the Keeper narrating" in system:
             response = "The movement is completed without incident."
         elif "You are the Narrator for a 1970s cosmic-horror" in system:
@@ -733,11 +741,36 @@ class _ScenarioRoundClient:
         )
 
     @staticmethod
-    def _proposal_for(user_prompt: str) -> str:
-        if "Move north from the lobby into the dining room." in user_prompt:
-            target_id = "dining"
-        elif "Move through the hallway from room 101." in user_prompt:
+    def _proposal_for(user_prompt: str, *, exhaust_retries: bool) -> str:
+        if "Examine the guest ledger and note the repeating names." in user_prompt:
+            if exhaust_retries or "Validation feedback:" not in user_prompt:
+                target_id = "not_a_scenario_target"
+            else:
+                target_id = "guest_ledger"
+            return (
+                '{"action_type":"examine","target_id":"'
+                + target_id
+                + '","elaboration":"Examine the ledger","parameters":{}}'
+            )
+        if "Move through the hallway from room 101." in user_prompt:
             target_id = "hallway"
+        elif "Move from the hallway back down to the lobby." in user_prompt:
+            target_id = "lobby"
+        elif "into the dining room." in user_prompt:
+            target_id = "dining"
+        elif "Move from the dining room back to the lobby." in user_prompt:
+            target_id = "lobby"
+        elif "Examine the lobby" in user_prompt:
+            return (
+                '{"action_type":"examine","target_id":"lobby",'
+                '"elaboration":"Examine the lobby","parameters":{}}'
+            )
+        elif "Talk with Morgan and tell him the repeating names from the ledger." in user_prompt:
+            return (
+                '{"action_type":"talk","target_id":"char_morgan",'
+                '"elaboration":"The guest ledger records the same names across decades",'
+                '"parameters":{}}'
+            )
         else:
             raise AssertionError(f"Unexpected M1 player intent: {user_prompt[:180]}")
         return (
@@ -837,6 +870,243 @@ async def test_m1_async_scenario_round_uses_keeper_and_personalized_narration(tm
     assert "Guest Diary (id=guest_diary" in morgan_prompt
     assert "Guest Ledger (id=guest_ledger" not in morgan_prompt
     assert state.round_number == 0
+
+
+@pytest.mark.asyncio
+async def test_m1_async_scenario_retry_privacy_sharing_and_full_replay(tmp_path):
+    """Exercise deterministic retries, split-party knowledge, reunion, and replay."""
+    scenario = load_scenario(Path("backend/scenarios/m1_test.yaml"))
+    state = initialize_state(scenario, new_session_id())
+    initial_state = state
+    session_id = state.session_id
+    alex_id = CharacterId("char_alex")
+    morgan_id = CharacterId("char_morgan")
+    db_path = tmp_path / "m1_privacy_replay.db"
+    event_store = create_event_store(db_path=db_path, snapshot_interval=50, wal_mode=True)
+    session_store = create_session_store(db_path=db_path, event_store=event_store)
+    session_store.save_game_state(state, snapshot=True)
+
+    client = _ScenarioRoundClient()
+    keeper = LLMKeeper(client=client)
+    narrator = Narrator(client=client)
+    round_loop = RoundLoop(session_store=session_store, keeper=keeper, narrator=narrator)
+
+    failure_client = _ScenarioRoundClient(exhaust_retries=True)
+    failure_loop = RoundLoop(
+        session_store=session_store,
+        keeper=LLMKeeper(client=failure_client),
+        narrator=Narrator(client=failure_client),
+    )
+    before_failure = session_store.load_game_state(session_id)
+    assert before_failure is not None
+    before_failure_dump = before_failure.model_dump(mode="json")
+    before_failure_events = event_store.load_all_events(session_id)
+    failed = await failure_loop.run_round_async(
+        session_id,
+        player_intents={alex_id: "Examine the guest ledger and note the repeating names."},
+    )
+    assert not failed.success
+    assert failed.events_generated == 0
+    assert failed.narration is None
+    failed_state_after = session_store.load_game_state(session_id)
+    assert failed_state_after is not None
+    assert failed_state_after.model_dump(mode="json") == before_failure_dump
+    assert event_store.load_all_events(session_id) == before_failure_events
+    failed_proposals = [
+        messages
+        for _, messages in failure_client.calls
+        if "translate the player's stated intent into exactly one structured"
+        in messages[0]["content"]
+    ]
+    assert len(failed_proposals) == 3
+    assert all(
+        "Validation feedback: - VALIDATION_ERROR: Examinable target not_a_scenario_target not found"
+        in messages[-1]["content"]
+        for messages in failed_proposals[1:]
+    )
+
+    def assert_round_advanced(result: Any, expected_round: int) -> NarrationPayload:
+        assert result.success, result.errors
+        assert result.round_number == expected_round
+        assert result.narration is not None
+        persisted = session_store.load_game_state(session_id)
+        assert persisted is not None
+        assert persisted.round_number == expected_round
+        return result.narration
+
+    # Fail once with a structured target_id validation error, then accept the scenario prop.
+    round_one = assert_round_advanced(
+        await round_loop.run_round_async(
+            session_id,
+            player_intents={
+                alex_id: "Examine the guest ledger and note the repeating names.",
+            },
+        ),
+        1,
+    )
+    proposal_prompts = [
+        messages
+        for _, messages in client.calls
+        if "translate the player's stated intent into exactly one structured"
+        in messages[0]["content"]
+    ]
+    alex_retry_prompts = [
+        messages for messages in proposal_prompts if "char_alex" in messages[-1]["content"]
+    ]
+    assert len(alex_retry_prompts) == 2
+    assert (
+        "Validation feedback: - VALIDATION_ERROR: Examinable target not_a_scenario_target not found"
+        in alex_retry_prompts[1][-1]["content"]
+    )
+    assert "fact_repeating_names" not in alex_retry_prompts[0][-1]["content"]
+    round_one_state = session_store.load_game_state(session_id)
+    assert round_one_state is not None
+    alex = round_one_state.characters[alex_id]
+    morgan = round_one_state.characters[morgan_id]
+    assert "fact_repeating_names" in alex.knowledge.known_lore_facts
+    assert "fact_repeating_names" not in morgan.knowledge.known_lore_facts
+    assert alex.location.room_id == "lobby"
+    assert morgan.location.room_id == "room_101"
+    assert any(
+        isinstance(event, ExamineEvent) and event.target_id == "guest_ledger"
+        for event in round_one.events
+    )
+    assert any(
+        isinstance(event, KnowledgeGainedEvent)
+        and event.character_id == alex_id
+        and event.lore_fact_id == "fact_repeating_names"
+        for event in round_one.events
+    )
+    alex_round_one = round_one.character_narrations[alex_id]
+    morgan_round_one = round_one.character_narrations[morgan_id]
+    assert "fact_repeating_names" not in " ".join(morgan_round_one.event_summaries)
+    assert "fact_repeating_names" not in str(morgan_round_one.projection)
+    assert "same names across decades" not in " ".join(morgan_round_one.event_summaries)
+    assert "fact_repeating_names" in " ".join(alex_round_one.event_summaries)
+    narrator_prompts = [
+        messages
+        for _, messages in client.calls
+        if "You are the Narrator for a 1970s cosmic-horror" in messages[0]["content"]
+    ]
+    assert len(narrator_prompts) == 2
+    morgan_narrator_round_one = next(
+        messages[-1]["content"]
+        for messages in narrator_prompts
+        if "Morgan Vance" in messages[0]["content"]
+    )
+    assert "fact_repeating_names" not in morgan_narrator_round_one
+    assert "The guest book records the same names across decades" not in morgan_narrator_round_one
+    # Morgan leaves room 101 for the hallway while Alex stays in the lobby.
+    round_two = assert_round_advanced(
+        await round_loop.run_round_async(
+            session_id,
+            player_intents={
+                alex_id: "Examine the lobby while waiting for Morgan.",
+                morgan_id: "Move through the hallway from room 101.",
+            },
+        ),
+        2,
+    )
+    state_after_round_two = session_store.load_game_state(session_id)
+    assert state_after_round_two is not None
+    assert state_after_round_two.characters[morgan_id].location.room_id == "hallway"
+    assert state_after_round_two.characters[alex_id].location.room_id == "lobby"
+    morgan_round_two_proposal = next(
+        messages[-1]["content"]
+        for call_type, messages in client.calls
+        if call_type == "llm"
+        and "translate the player's stated intent into exactly one structured"
+        in messages[0]["content"]
+        and "Character ID: char_morgan" in messages[-1]["content"]
+        and "Round: 2" in messages[-1]["content"]
+    )
+    assert "fact_repeating_names" not in morgan_round_two_proposal
+    assert "same names across decades" not in morgan_round_two_proposal
+    round_three = assert_round_advanced(
+        await round_loop.run_round_async(
+            session_id,
+            player_intents={
+                alex_id: "Examine the lobby while we wait.",
+                morgan_id: "Move from the hallway back down to the lobby.",
+            },
+        ),
+        3,
+    )
+    state_after_reunion = session_store.load_game_state(session_id)
+    assert state_after_reunion is not None
+    assert state_after_reunion.characters[alex_id].location.room_id == "lobby"
+    assert state_after_reunion.characters[morgan_id].location.room_id == "lobby"
+    assert (
+        "fact_repeating_names"
+        not in state_after_reunion.characters[morgan_id].knowledge.known_lore_facts
+    )
+    outcome_prompts = [
+        messages
+        for _, messages in client.calls
+        if "You are the Keeper narrating" in messages[0]["content"]
+    ]
+    morgan_outcome_round_two = next(
+        messages[-1]["content"]
+        for messages in outcome_prompts
+        if "Move through the hallway from room 101." in messages[-1]["content"]
+    )
+    assert "fact_repeating_names" not in morgan_outcome_round_two
+    assert "The guest book records the same names across decades" not in morgan_outcome_round_two
+
+    # Alex explicitly shares only after reunion; the event precedes Morgan's gain.
+    round_four = assert_round_advanced(
+        await round_loop.run_round_async(
+            session_id,
+            player_intents={
+                alex_id: "Talk with Morgan and tell him the repeating names from the ledger.",
+                morgan_id: "Examine the lobby while Alex talks.",
+            },
+        ),
+        4,
+    )
+    transfer_index = next(
+        index
+        for index, event in enumerate(round_four.events)
+        if isinstance(event, KnowledgeSharedEvent)
+        and event.from_id == alex_id
+        and event.to_id == morgan_id
+        and "fact_repeating_names" in event.lore_fact_ids
+    )
+    gain_index = next(
+        index
+        for index, event in enumerate(round_four.events)
+        if isinstance(event, KnowledgeGainedEvent)
+        and event.character_id == morgan_id
+        and event.lore_fact_id == "fact_repeating_names"
+    )
+    assert transfer_index < gain_index
+    assert any(
+        isinstance(event, TalkEvent) and event.actor_id == alex_id and event.target_id == morgan_id
+        for event in round_four.events
+    )
+    state_after_transfer = session_store.load_game_state(session_id)
+    assert state_after_transfer is not None
+    assert (
+        "fact_repeating_names"
+        in state_after_transfer.characters[morgan_id].knowledge.known_lore_facts
+    )
+    assert "fact_repeating_names" not in " ".join(
+        round_two.character_narrations[morgan_id].event_summaries
+    )
+    assert "fact_repeating_names" in " ".join(
+        round_four.character_narrations[morgan_id].event_summaries
+    )
+
+    # Persisted replay starts from the scenario's complete initial state snapshot.
+    persisted_events = event_store.load_all_events(session_id)
+    assert persisted_events
+    replayed = event_store.replay_session(session_id)
+    actual = session_store.load_game_state(session_id)
+    assert actual is not None
+    assert replayed.model_dump(mode="json") == actual.model_dump(mode="json")
+    assert actual.model_dump(mode="json") != initial_state.model_dump(mode="json")
+    assert initial_state.round_number == 0
+    assert len(round_three.events) > 0
 
 
 if __name__ == "__main__":

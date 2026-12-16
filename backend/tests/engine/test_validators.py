@@ -11,6 +11,7 @@ from backend.engine.models import (
     LoreFactId,
     LoreTier,
     PreconditionError,
+    PropId,
     PropType,
     RoomCondition,
     RoomId,
@@ -515,6 +516,32 @@ class TestValidateAction:
         assert not isinstance(result, list)
         assert result.action_type == ActionType.EXAMINE
         assert result.accessible is True
+
+    def test_validate_examine_scenario_named_prop_and_reject_inaccessible_prop(self):
+        state = create_test_state()
+        actor = list(state.characters.values())[0]
+        prop = list(state.props.values())[0]
+        renamed_prop = prop.model_copy(update={"prop_id": "guest_ledger"})
+        state = state.model_copy(update={"props": {"guest_ledger": renamed_prop}})
+
+        result = validate_action(
+            ExamineActionDraft(actor_id=actor.character_id, target_id=PropId("guest_ledger")),
+            state,
+        )
+
+        assert not isinstance(result, list)
+        assert result.target_id == "guest_ledger"
+
+        other_room = list(state.rooms.values())[1]
+        inaccessible_prop = renamed_prop.model_copy(update={"room_id": other_room.room_id})
+        state = state.model_copy(update={"props": {"guest_ledger": inaccessible_prop}})
+        result = validate_action(
+            ExamineActionDraft(actor_id=actor.character_id, target_id=PropId("guest_ledger")),
+            state,
+        )
+        assert isinstance(result, list)
+        assert isinstance(result[0], PreconditionError)
+        assert result[0].precondition == "prop_not_accessible"
 
     def test_validate_talk_action(self):
         state = create_test_state()

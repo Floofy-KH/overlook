@@ -36,7 +36,12 @@ from ..engine.models.projections import (
 from ..engine.persistence import EventStore
 from ..gateway.persistence import SessionStore
 from .intent_collector import collect_intents
-from .narration import NarrationPayload, NPCDialogue, narrate_events
+from .narration import (
+    NarrationPayload,
+    NPCDialogue,
+    _filter_witnessed_events,
+    narrate_events,
+)
 from .publish import (
     publish_narration,
     publish_narration_async,
@@ -429,7 +434,7 @@ class RoundLoop:
                         build_narrator_projection(
                             state,
                             char_id,
-                            all_events,
+                            _filter_witnessed_events(all_events, char_id),
                             ProjectionContext(
                                 projection_type=ProjectionType.NARRATOR,
                                 recipient_id=str(char_id),
