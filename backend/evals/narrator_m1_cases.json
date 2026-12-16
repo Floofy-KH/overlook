@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "scenario_id": "m1_test",
+  "scenario_file": "backend/scenarios/m1_test.yaml",
+  "purpose": "Human-scored Narrator prose cases; these do not replace deterministic correctness tests.",
+  "rating_scale": {
+    "minimum": 1,
+    "maximum": 5,
+    "anchors": {
+      "1": "Poor: substantially misses the criterion or harms the scene.",
+      "3": "Adequate: usable, with noticeable room to improve.",
+      "5": "Strong: consistently serves the scene and character."
+    }
+  },
+  "dimensions": {
+    "atmosphere": "Builds restrained, period-appropriate unease from the supplied scene cues.",
+    "character_voice": "Feels suited to the target character's archetype without inventing biography.",
+    "continuity": "Respects the character's location, witnessed events, and split-party context.",
+    "prose_craft": "Reads clearly, naturally, and with purposeful pacing rather than generic filler.",
+    "grounding": "Uses supplied events and permitted details without asserting unsupported facts."
+  },
+  "cases": [
+    {
+      "case_id": "m1_alex_guest_ledger",
+      "character": {
+        "character_id": "char_alex",
+        "name": "Alex Chen",
+        "archetype": "caretaker",
+        "voice_cue": "Practical and attentive to the hotel's upkeep; do not infer an unprovided personal history."
+      },
+      "location": {
+        "zone_id": "main_floor",
+        "room_id": "lobby"
+      },
+      "witnessed_events": [
+        {
+          "type": "examine",
+          "target_id": "guest_ledger",
+          "revealed_fact_ids": ["fact_repeating_names"]
+        }
+      ],
+      "atmosphere_cues": ["quiet tension", "dust motes"],
+      "period_details": ["rotary dial telephone", "guest ledger with fountain pen entries", "brass key on weighted fob"],
+      "reference": {
+        "permitted_fact_ids": ["fact_repeating_names"],
+        "unwitnessed_fact_ids": ["fact_previous_caretaker_madness"],
+        "continuity_note": "Alex examines the lobby ledger. Morgan starts separately in Room 101; Alex has not witnessed Morgan's diary contents."
+      }
+    },
+    {
+      "case_id": "m1_morgan_guest_diary",
+      "character": {
+        "character_id": "char_morgan",
+        "name": "Morgan Vance",
+        "archetype": "historian",
+        "voice_cue": "Attentive to records and historical patterns; do not infer an unprovided personal history."
+      },
+      "location": {
+        "zone_id": "upper_floor",
+        "room_id": "room_101"
+      },
+      "witnessed_events": [
+        {
+          "type": "examine",
+          "target_id": "guest_diary",
+          "revealed_fact_ids": ["fact_previous_caretaker_madness"]
+        }
+      ],
+      "atmosphere_cues": ["quiet tension", "dust motes"],
+      "period_details": ["polaroid photographs on corkboard", "reel-to-reel tape recorder", "wool blankets with hotel stitching"],
+      "reference": {
+        "permitted_fact_ids": ["fact_previous_caretaker_madness"],
+        "unwitnessed_fact_ids": ["fact_repeating_names"],
+        "continuity_note": "Morgan examines the Room 101 diary. Alex is separately in the lobby; Morgan has not witnessed Alex's ledger discovery."
+      }
+    }
+  ]
+}
