@@ -8,14 +8,17 @@ from backend.engine.apply import apply_action
 from backend.engine.events import fold_events
 from backend.engine.models import (
     ActionType,
+    CommunicationEvent,
     Location,
     LoreFactId,
     LoreTier,
+    PhoneEvent,
     PropType,
     RiftLevel,
     RoomCondition,
     SanityLevel,
     ValidatedExamineAction,
+    ValidatedPhoneAction,
     WorldTruth,
     new_character_id,
     new_player_id,
@@ -608,6 +611,36 @@ class TestCommunicationRules:
         assert len(result.events) > 0
         assert char2_id in result.witnesses  # Adjacent room hears shout
 
+    def test_apply_phone_without_props_records_failed_call_events(self):
+        state = create_test_state()
+        char1 = list(state.characters.values())[0]
+        char2_id = new_character_id()
+        char2 = CharacterSheet(
+            character_id=char2_id,
+            player_id=new_player_id(),
+            name="Other Character",
+            archetype="historian",
+            location=char1.location,
+            sanity=100,
+        )
+        state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
+        action = ValidatedPhoneAction(
+            actor_id=char1.character_id,
+            target_id=char2_id,
+            message="Are you there?",
+            line_cut=True,
+            failure_reason="no_phone",
+        )
+
+        events = apply_action(action, state)
+
+        phone_events = [event for event in events if isinstance(event, PhoneEvent)]
+        comm_events = [event for event in events if isinstance(event, CommunicationEvent)]
+        assert len(phone_events) == 1
+        assert phone_events[0].line_cut is True
+        assert phone_events[0].failure_reason == "no_phone"
+        assert comm_events == []
+
     def test_resolve_phone_line_cut(self):
         state = create_test_state()
         char1 = list(state.characters.values())[0]
@@ -631,10 +664,8 @@ class TestCommunicationRules:
         result = resolve_communication(state, char1, "phone", str(char2_id), "Hello", 1)
         assert result.degraded is True
         assert result.degraded_reason == "phone_lines_down"
-        # Message not delivered
-        comm_events = [e for e in result.events if e.event_type.value == "communication"]
-        assert len(comm_events) > 0
-        assert comm_events[0].delivered is False
+        # No communication event is created, so the recipient cannot see the message.
+        assert not any(e.event_type.value == "communication" for e in result.events)
 
     def test_get_phone_line_status(self):
         state = create_test_state()

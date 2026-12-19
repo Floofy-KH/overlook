@@ -280,6 +280,13 @@ def _resolve_phone(
 
     if not actor_has_phone or not target_has_phone or line_cut:
         # Failed call
+        failure_reason = (
+            "phone_lines_down"
+            if line_cut
+            else "no_phone"
+            if not actor_has_phone
+            else "target_no_phone"
+        )
         events = []
 
         phone_event = PhoneEvent(
@@ -289,31 +296,19 @@ def _resolve_phone(
             round_number=round_number,
             target_id=target_id,
             message=message,
-            line_cut=True,
+            line_cut=line_cut,
+            failure_reason=failure_reason,
             action_type="phone",
             elaboration=message,
         )
         events.append(phone_event)
-
-        comm_event = CommunicationEvent(
-            session_id=state.session_id,
-            trace_id=new_trace_id(),
-            round_number=round_number,
-            from_id=actor.character_id,
-            to_ids=[target_id],
-            channel="phone",
-            content=message,
-            delivered=False,
-            degraded=True,
-        )
-        events.append(comm_event)
 
         return CommunicationResult(
             events=events,
             witnesses=[],
             knowledge_transferred=[],
             degraded=True,
-            degraded_reason="phone_lines_down" if line_cut else "no_phone",
+            degraded_reason=failure_reason,
         )
 
     # Successful call

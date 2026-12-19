@@ -3,7 +3,7 @@
 Pure domain logic - no framework imports, no I/O, no LLM calls.
 """
 
-from .action_validator import validate_action
+from .action_validator import is_world_precondition_failure, validate_action
 from .preconditions import (
     check_communication_preconditions,
     check_examine_preconditions,
@@ -16,6 +16,7 @@ from .preconditions import (
 
 __all__ = [
     "validate_action",
+    "is_world_precondition_failure",
     "check_preconditions",
     "check_movement_preconditions",
     "check_communication_preconditions",

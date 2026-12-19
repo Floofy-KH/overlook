@@ -17,7 +17,7 @@ from ..models import (
     RoomId,
     ZoneId,
 )
-from ..rules.communication import get_intercom_status, get_phone_line_status
+from ..rules.communication import get_intercom_status
 
 
 def check_preconditions(
@@ -187,7 +187,7 @@ def check_communication_preconditions(
 
     Checks:
     - Both characters exist and are conscious (for character targets)
-    - Channel-specific requirements (same room for talk, line status for phone, etc.)
+    - Channel-specific requirements (same room for talk, etc.)
     - No supernatural blocking (hotel interference, storm effects)
     """
     errors = []
@@ -263,52 +263,9 @@ def check_communication_preconditions(
         # Shout is handled separately - can reach adjacent rooms
         pass
 
-    elif channel == "phone" and target is not None:
-        # Check phone line status
-        line_status = get_phone_line_status(state)
-        if not line_status["functional"]:
-            errors.append(
-                PreconditionError(
-                    f"Phone lines are not functional: {line_status['reason']}",
-                    "phone_lines_down",
-                    {"reason": line_status["reason"], "storm_stage": state.storm.current_stage},
-                )
-            )
-
-        # Check both rooms have phones
-        actor_room = state.get_room(actor.location.room_id)
-        target_room = state.get_room(target.location.room_id)
-
-        actor_has_phone = False
-        target_has_phone = False
-
-        if actor_room:
-            for prop in state.get_props_in_room(actor_room.room_id):
-                if prop.prop_type.value == "phone":
-                    actor_has_phone = True
-                    break
-
-        if target_room:
-            for prop in state.get_props_in_room(target_room.room_id):
-                if prop.prop_type.value == "phone":
-                    target_has_phone = True
-                    break
-
-        if not actor_has_phone:
-            errors.append(
-                PreconditionError(
-                    "No phone in current room", "no_phone", {"room_id": str(actor.location.room_id)}
-                )
-            )
-
-        if not target_has_phone:
-            errors.append(
-                PreconditionError(
-                    "Target character has no phone access",
-                    "target_no_phone",
-                    {"target_room": str(target.location.room_id)},
-                )
-            )
+    elif channel == "phone":
+        # A call can be attempted without working equipment; resolution records it as undelivered.
+        pass
 
     elif channel == "intercom":
         # Check intercom system status

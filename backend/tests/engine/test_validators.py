@@ -27,6 +27,7 @@ from backend.engine.models.actions import (
     ActionDraft,
     ExamineActionDraft,
     MoveActionDraft,
+    PhoneActionDraft,
     ShoutActionDraft,
     TalkActionDraft,
 )
@@ -280,9 +281,48 @@ class TestCommunicationPreconditions:
         state = state.model_copy(update={"props": {**state.props, phone_prop.prop_id: phone_prop}})
 
         errors = check_communication_preconditions(char1, char2_id, state, "phone")
-        assert len(errors) == 1
-        assert isinstance(errors[0], PreconditionError)
-        assert errors[0].precondition == "phone_lines_down"
+        assert errors == []
+
+        result = validate_action(
+            PhoneActionDraft(
+                actor_id=char1.character_id,
+                target_id=char2_id,
+                parameters={"message": "Call me back"},
+            ),
+            state,
+        )
+        assert not isinstance(result, list)
+        assert result.action_type == ActionType.PHONE
+        assert result.line_cut is True
+        assert result.failure_reason == "phone_lines_down"
+
+    def test_phone_without_phone_props_is_a_failed_attempt_not_validation_error(self):
+        state = create_test_state()
+        char1 = list(state.characters.values())[0]
+        char2_id = new_character_id()
+        char2 = CharacterSheet(
+            character_id=char2_id,
+            player_id=new_player_id(),
+            name="Other Character",
+            archetype="historian",
+            location=char1.location,
+            sanity=100,
+        )
+        state = state.model_copy(update={"characters": {**state.characters, char2_id: char2}})
+
+        result = validate_action(
+            PhoneActionDraft(
+                actor_id=char1.character_id,
+                target_id=char2_id,
+                parameters={"message": "Call me back"},
+            ),
+            state,
+        )
+
+        assert not isinstance(result, list)
+        assert result.action_type == ActionType.PHONE
+        assert result.line_cut is True
+        assert result.failure_reason == "no_phone"
 
     def test_intercom_requires_intercom_prop(self):
         state = create_test_state()

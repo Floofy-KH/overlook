@@ -316,6 +316,85 @@ class TestResolution:
             for event in events
         )
 
+    def test_world_precondition_failure_is_narrated_to_actor_only(self, test_setup):
+        from backend.engine.models.events import ActionEvent
+        from backend.gateway.narration import _filter_witnessed_events, _summarize_event
+
+        session_store, session_id, char1_id, char2_id, _, _ = test_setup
+        state = session_store.load_game_state(session_id)
+        destination = list(state.rooms.values())[1]
+        locked_destination = destination.model_copy(
+            update={"is_locked": True, "lock_description": "The bolt will not move."}
+        )
+        state = state.model_copy(
+            update={"rooms": {**state.rooms, destination.room_id: locked_destination}}
+        )
+        intent = ActionDraft(
+            action_type=ActionType.MOVE,
+            actor_id=char1_id,
+            target_id=str(destination.room_id),
+            elaboration="I try the locked door.",
+        )
+
+        events = resolve_intents(state, {char1_id: intent})
+        failure = next(event for event in events if isinstance(event, ActionEvent))
+        assert failure.success is False
+        assert failure.actor_id == char1_id
+        assert "locked" in (failure.error_message or "")
+        assert _filter_witnessed_events([failure], char1_id) == [failure]
+        assert _filter_witnessed_events([failure], char2_id) == []
+        assert "You tried to move" in _summarize_event(failure, char1_id)
+        assert "locked" in _summarize_event(failure, char1_id)
+
+    def test_failed_phone_attempt_is_visible_only_to_caller(self, test_setup):
+        from backend.engine.models.events import PhoneEvent
+        from backend.engine.models.ids import CharacterId, new_trace_id
+        from backend.gateway.narration import _filter_witnessed_events, _summarize_event
+
+        session_store, session_id, caller_id, recipient_id, _, _ = test_setup
+        state = session_store.load_game_state(session_id)
+        event = PhoneEvent(
+            session_id=session_id,
+            trace_id=new_trace_id(),
+            round_number=state.round_number,
+            actor_id=caller_id,
+            target_id=CharacterId(recipient_id),
+            message="The key is under the desk.",
+            line_cut=True,
+            failure_reason="target_no_phone",
+            action_type="phone",
+            success=False,
+        )
+
+        assert _filter_witnessed_events([event], caller_id) == [event]
+        assert _filter_witnessed_events([event], recipient_id) == []
+        assert "You tried to call" in _summarize_event(event, caller_id)
+        assert "received a phone call" not in _summarize_event(event, recipient_id)
+
+    def test_gateway_failed_attempt_records_actor_only_event(self, test_setup):
+        from backend.engine.models.events import ActionEvent
+        from backend.gateway.narration import _filter_witnessed_events, _summarize_event
+
+        session_store, session_id, char1_id, char2_id, _, _ = test_setup
+        state = session_store.load_game_state(session_id)
+        intent = ActionDraft(
+            action_type=ActionType.FAILED_ATTEMPT,
+            actor_id=char1_id,
+            elaboration="I inspect the impossible thing",
+            parameters={"failure_reason": "I couldn't make out a clear action."},
+        )
+
+        events = resolve_intents(state, {char1_id: intent})
+        failure = next(event for event in events if isinstance(event, ActionEvent))
+
+        assert failure.success is False
+        assert failure.action_type == ActionType.FAILED_ATTEMPT
+        assert failure.actor_id == char1_id
+        assert failure.error_message == "I couldn't make out a clear action."
+        assert _filter_witnessed_events([failure], char1_id) == [failure]
+        assert _filter_witnessed_events([failure], char2_id) == []
+        assert "You tried to do that" in _summarize_event(failure, char1_id)
+
     def test_validation_errors_create_events(self, test_setup):
         """Invalid intents should generate error events, not crash."""
         session_store, session_id, char1_id, char2_id, _, _ = test_setup

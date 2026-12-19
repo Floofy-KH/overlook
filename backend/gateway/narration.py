@@ -10,8 +10,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from ..engine.models import (
+    ActionEvent,
     CharacterId,
     CharacterSheet,
+    CommunicationEvent,
     CorruptEchoEvent,
     ExamineEvent,
     FalseBeliefFormedEvent,
@@ -161,6 +163,20 @@ def _filter_witnessed_events(events: list[GameEvent], character_id: CharacterId)
     """Filter events to only those witnessed by the character."""
     witnessed = []
     for event in events:
+        if (
+            isinstance(event, CommunicationEvent)
+            and event.channel == "phone"
+            and not event.delivered
+        ):
+            continue
+        if isinstance(event, PhoneEvent) and not _phone_event_delivered(event):
+            if event.actor_id == character_id:
+                witnessed.append(event)
+            continue
+        if isinstance(event, ActionEvent) and not event.success:
+            if event.actor_id == character_id:
+                witnessed.append(event)
+            continue
         witness_ids = getattr(event, "witness_ids", [])
         actor_id = getattr(event, "actor_id", None)
 
@@ -214,6 +230,23 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     if isinstance(event, KnowledgeGainedEvent) and character_id != event.character_id:
         return "A private event occurred."
 
+    if isinstance(event, ActionEvent) and not event.success:
+        action = {
+            "failed_attempt": "do that",
+            "move": "move",
+            "examine": "examine",
+            "read_journal": "read",
+            "talk": "talk",
+            "shout": "shout",
+            "phone": "call",
+            "intercom": "use the intercom",
+            "share": "share what you know",
+            "use": "use that",
+        }.get(event.action_type, "do that")
+        reason = _failure_reason_for_player(event.failure_code)
+        if character_id != event.actor_id:
+            return f"Someone tried to {action}, but {reason}"
+        return f"You tried to {action}, but {reason}"
     if isinstance(event, MoveEvent):
         return (
             f"{_get_actor_name(event, character_id)} moved from "
@@ -236,11 +269,17 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
             return f'You shouted: "{event.message}"'
         return f'You heard a shout: "{event.message}"'
     if isinstance(event, PhoneEvent):
+        if not _phone_event_delivered(event) and character_id != event.actor_id:
+            return "A private interaction occurred."
         summary = (
             f"You called {event.target_id}"
             if character_id == event.actor_id
             else "You received a phone call"
         )
+        if event.failure_reason == "no_phone":
+            return summary + " [NO PHONE HERE]"
+        if event.failure_reason == "target_no_phone":
+            return summary + " [NO PHONE AT DESTINATION]"
         return summary + (" [LINE CUT]" if event.line_cut else "")
     if isinstance(event, IntercomEvent):
         if character_id == event.actor_id:
@@ -289,6 +328,51 @@ def _summarize_event(event: GameEvent, character_id: CharacterId) -> str:
     return f"A {event_type.replace('_', ' ')} event occurred."
 
 
+def _phone_event_delivered(event: PhoneEvent) -> bool:
+    """Failed calls are visible to their sender, never as received by the target."""
+    return event.failure_reason is None and not event.line_cut
+
+
+def _failure_reason_for_player(failure_codes: str | None) -> str:
+    """Translate engine precondition identifiers into concise player-facing feedback."""
+    codes = set((failure_codes or "").split(","))
+    if "keeper_unavailable" in codes:
+        return "the Keeper couldn't make out a clear action"
+    if "phone" in codes or "call" in codes:
+        return "the call cannot connect from here"
+    if "room_locked" in codes:
+        return "the way is locked"
+    if codes & {"not_reachable", "not_adjacent"}:
+        return "you cannot reach that place from here"
+    if codes & {"hazard_blocks_movement", "hazard_blocks_entry"}:
+        return "a hazard blocks the way"
+    if "too_dark" in codes:
+        return "it is too dark to do that without a light"
+    if "not_same_room" in codes:
+        return "they are not close enough to hear you"
+    if "target_not_found" in codes:
+        return "the person you called isn't available"
+    if "no_intercom" in codes:
+        return "there is no intercom here"
+    if "intercom_down" in codes:
+        return "the intercom is not working"
+    if codes & {"no_phone", "target_no_phone", "phone_lines_down"}:
+        return "the call cannot connect from here"
+    if codes & {"no_uses_remaining", "flashlight_dead", "generator_not_fueled"}:
+        return "it is not working"
+    if codes & {"prop_not_accessible", "room_not_accessible", "journal_not_accessible"}:
+        return "it is not within reach"
+    if "target_unconscious" in codes:
+        return "they cannot respond right now"
+    if codes & {"incapacitated", "restrained"}:
+        return "you cannot do that in your current condition"
+    if "muted" in codes:
+        return "you cannot speak right now"
+    if "already_in_room" in codes:
+        return "you are already there"
+    return "it cannot be done right now"
+
+
 def _get_actor_name(event: GameEvent, character_id: CharacterId) -> str:
     """Get actor name for summary (You if it's the character, otherwise name)."""
     actor_id = getattr(event, "actor_id", None)
@@ -314,6 +398,7 @@ def _generate_prose_summary(
     summaries = []
     for event in events:
         if event.event_type.value in (
+            "action",
             "move",
             "examine",
             "talk",
@@ -338,7 +423,18 @@ def _generate_keeper_summary(events: list[GameEvent], state: GameState, round_nu
         e
         for e in events
         if e.event_type.value
-        in ("move", "examine", "talk", "shout", "phone", "intercom", "share", "use", "read_journal")
+        in (
+            "action",
+            "move",
+            "examine",
+            "talk",
+            "shout",
+            "phone",
+            "intercom",
+            "share",
+            "use",
+            "read_journal",
+        )
     ]
     hotel_events = [
         e

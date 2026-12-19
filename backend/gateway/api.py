@@ -167,7 +167,7 @@ def create_app(
             description = await keeper.describe_scene(projection)
         except Exception:
             description = ""
-        if not description:
+        if not description or any(marker in description for marker in "{}[]"):
             description = projection.location.get("room_description", "")
         room_name = projection.location.get("room_name", "Unknown")
         return {

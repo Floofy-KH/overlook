@@ -309,6 +309,31 @@ def test_opening_scene_returns_only_requesting_player_scene(monkeypatch):
     keeper.describe_scene.assert_awaited_once()
 
 
+def test_opening_scene_falls_back_to_room_description_for_json_like_output(monkeypatch):
+    import backend.gateway.api as api
+
+    client, store, _ = _client(monkeypatch)
+    keeper = _Keeper()
+    keeper.describe_scene = AsyncMock(
+        return_value='{"name": "Front Door Key", "description": "Brass key."}]'
+    )
+    client = TestClient(create_app(cast(SessionStore, store), cast(LLMKeeper, keeper)))
+    monkeypatch.setattr(
+        api,
+        "build_projection",
+        lambda state, character_id: SimpleNamespace(
+            location={"room_name": "Lobby", "room_description": "The tiled rotunda."},
+            hotel_tension=34,
+            visible_characters=[],
+        ),
+    )
+
+    response = client.get("/sessions/session-1/players/player-a/opening")
+
+    assert response.status_code == 200
+    assert response.json()["opening"] == "You're in the Lobby. The tiled rotunda."
+
+
 def test_legacy_batch_resolve_is_disabled(monkeypatch):
     client, store, run_round = _client(monkeypatch)
     response = client.post(

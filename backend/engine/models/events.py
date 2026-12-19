@@ -117,6 +117,7 @@ class ActionEvent(BaseEvent):
     elaboration: str = ""  # Free-text elaboration from player
     success: bool = True
     error_message: str | None = None
+    failure_code: str | None = None
 
 
 class MoveEvent(ActionEvent):
@@ -165,6 +166,7 @@ class PhoneEvent(ActionEvent):
     target_id: CharacterId = Field(...)
     message: str
     line_cut: bool = False  # Hotel may cut the line
+    failure_reason: str | None = None
 
 
 class IntercomEvent(ActionEvent):

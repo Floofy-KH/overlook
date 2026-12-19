@@ -19,9 +19,7 @@ from backend.agents.client import LLMCallResult, OpenRouterClient
 from backend.agents.keeper.llm_keeper import KeeperProposal, LLMKeeper
 from backend.engine.models import (
     ActionType,
-    EngineError,
     RoomId,
-    ValidationError,
     new_character_id,
     new_room_id,
     new_session_id,
@@ -105,8 +103,14 @@ def _make_state() -> tuple[GameState, RoomId]:
 class _FakeClient(OpenRouterClient):
     """Mock OpenRouterClient that returns controlled responses."""
 
-    def __init__(self, responses: list[str], finish_reasons: list[str | None] | None = None):
+    def __init__(
+        self,
+        responses: list[str],
+        finish_reasons: list[str | None] | None = None,
+        failures: dict[int, Exception] | None = None,
+    ):
         self.responses = responses
+        self.failures = failures or {}
         self.finish_reasons = finish_reasons or []
         self.call_count = 0
         self.stats_calls = 0
@@ -125,6 +129,9 @@ class _FakeClient(OpenRouterClient):
         call_type: str = "llm",
         reasoning: dict[str, Any] | None = None,
     ) -> LLMCallResult:
+        if self.call_count in self.failures:
+            self.call_count += 1
+            raise self.failures[self.call_count - 1]
         response = (
             self.responses[self.call_count]
             if self.call_count < len(self.responses)
@@ -189,6 +196,18 @@ async def test_describe_scene_uses_only_character_projection():
 
 
 @pytest.mark.asyncio
+async def test_describe_scene_rejects_json_like_output():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    client = _FakeClient(['{"name": "Front Door Key", "description": "Brass key."}]'])
+    keeper = LLMKeeper(client=client)
+
+    description = await keeper.describe_scene(build_projection(state, char_id))
+
+    assert description == ""
+
+
+@pytest.mark.asyncio
 async def test_truncated_action_response_continues_json_before_validation():
     state, room2_id = _make_state()
     char_id = list(state.characters)[0]
@@ -202,6 +221,11 @@ async def test_truncated_action_response_continues_json_before_validation():
 
     proposal = await keeper.interpret_intent(state, char_id, "I move north")
 
+    assert client.last_messages is not None
+    system_prompt = client.last_messages[0]
+    assert "return an invalid proposal" not in system_prompt.lower()
+    assert "do not invent an action" in system_prompt.lower()
+    assert "do not refuse because the action seems impossible" in system_prompt.lower()
     assert proposal.action_draft.action_type == ActionType.MOVE
     assert proposal.raw_response == first + continuation
     assert proposal.attempts == 1
@@ -224,9 +248,10 @@ async def test_truncated_action_not_reparsed_or_retried_if_continuation_still_tr
     )
     keeper = LLMKeeper(client=client, config=keeper_config(max_retries=3))
 
-    with pytest.raises(ValidationError, match="truncated"):
-        await keeper.interpret_intent(state, char_id, "I wait")
+    proposal = await keeper.interpret_intent(state, char_id, "I wait")
 
+    assert proposal.action_draft.action_type == ActionType.FAILED_ATTEMPT
+    assert proposal.attempts == 1
     assert client.call_count == 3
     assert client.max_token_limits == [400, 400, 400]
 
@@ -242,9 +267,9 @@ async def test_keeper_uses_configured_continuation_count_and_output_budget():
     config = keeper_config(max_tokens=100, max_output_tokens=250, max_continuations=1)
     keeper = LLMKeeper(client=client, config=config)
 
-    with pytest.raises(ValidationError, match="truncated"):
-        await keeper.interpret_intent(state, char_id, "I wait")
+    proposal = await keeper.interpret_intent(state, char_id, "I wait")
 
+    assert proposal.action_draft.action_type == ActionType.FAILED_ATTEMPT
     assert client.call_count == 2
     assert client.max_token_limits == [100, 100]
 
@@ -260,9 +285,9 @@ async def test_keeper_continuation_budget_does_not_exceed_total_output_cap():
     config = keeper_config(max_tokens=100, max_output_tokens=150, max_continuations=3)
     keeper = LLMKeeper(client=client, config=config)
 
-    with pytest.raises(ValidationError, match="truncated"):
-        await keeper.interpret_intent(state, char_id, "I wait")
+    proposal = await keeper.interpret_intent(state, char_id, "I wait")
 
+    assert proposal.action_draft.action_type == ActionType.FAILED_ATTEMPT
     assert client.max_token_limits == [100, 50]
     assert client.call_count == 2
 
@@ -330,17 +355,48 @@ async def test_interpret_intent_happy_path():
 
 
 @pytest.mark.asyncio
+async def test_interpret_intent_converts_final_refusal_to_failed_attempt():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    refusal = '{"refusal":"That request cannot be represented safely."}'
+    client = _FakeClient([refusal, refusal, refusal])
+    keeper = LLMKeeper(client=client)
+
+    proposal = await keeper.interpret_intent(state, char_id, "I do something impossible")
+
+    assert proposal.action_draft.action_type == ActionType.FAILED_ATTEMPT
+    assert proposal.action_draft.parameters["failure_reason"] == (
+        "the attempt could not be represented"
+    )
+    assert proposal.attempts == 3
+    assert client.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_interpret_intents_converts_provider_exception_to_failed_attempt():
+    state, _ = _make_state()
+    char_id = list(state.characters)[0]
+    client = _FakeClient(["unused"], failures={0: RuntimeError("provider unavailable")})
+    keeper = LLMKeeper(client=client)
+
+    proposals = await keeper.interpret_intents(
+        state, {char_id: "I inspect the room"}, trace_id="trace-test"
+    )
+
+    assert list(proposals) == [char_id]
+    assert proposals[char_id].action_draft.action_type == ActionType.FAILED_ATTEMPT
+    assert proposals[char_id].llm_result.trace_id == "trace-test"
+    assert proposals[char_id].attempts == 0
+    assert proposals[char_id].llm_result.attempts == 0
+
+
+@pytest.mark.asyncio
 async def test_interpret_intent_retry_on_validation_error():
     """Invalid interpretation triggers bounded retry with error feedback."""
     state, room2_id = _make_state()
     char_id = list(state.characters.keys())[0]
 
-    bad_json = (
-        '{"action_type": "move", '
-        '"target_id": "nonexistent_room", '
-        '"elaboration": "x", '
-        '"parameters": {}}'
-    )
+    bad_json = '{"action_type": "move", "target_id": "not-a-room-id"}'
     good_json = (
         '{"action_type": "move", '
         '"target_id": "' + str(room2_id) + '", '
@@ -359,8 +415,67 @@ async def test_interpret_intent_retry_on_validation_error():
 
 
 @pytest.mark.asyncio
-async def test_interpret_intent_exhausts_retries():
-    """All invalid responses -> error raised after max_retries."""
+async def test_interpret_intent_accepts_world_precondition_failure():
+    state, room2_id = _make_state()
+    char_id = list(state.characters)[0]
+    state = state.model_copy(
+        update={
+            "rooms": {
+                **state.rooms,
+                room2_id: state.rooms[room2_id].model_copy(
+                    update={"is_locked": True, "lock_description": "The door is bolted."}
+                ),
+            }
+        }
+    )
+    response = (
+        f'{{"action_type":"move","target_id":"{room2_id}",'
+        '"elaboration":"Try the locked door","parameters":{}}'
+    )
+    client = _FakeClient([response])
+    keeper = LLMKeeper(client=client)
+
+    proposal = await keeper.interpret_intent(state, char_id, "I try the locked door")
+
+    assert proposal.action_draft.action_type == ActionType.MOVE
+    assert proposal.attempts == 1
+    assert client.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_interpret_intent_retries_refusal_for_world_state_obstacle():
+    state, room2_id = _make_state()
+    char_id = list(state.characters)[0]
+    state = state.model_copy(
+        update={
+            "rooms": {
+                **state.rooms,
+                room2_id: state.rooms[room2_id].model_copy(
+                    update={"is_locked": True, "lock_description": "The door is bolted."}
+                ),
+            }
+        }
+    )
+    refusal = '{"refusal":"No phone object is present in the current room."}'
+    action = (
+        f'{{"action_type":"move","target_id":"{room2_id}",'
+        '"elaboration":"Try the locked door","parameters":{}}'
+    )
+    client = _FakeClient([refusal, action])
+    keeper = LLMKeeper(client=client, config=keeper_config(max_retries=2))
+
+    proposal = await keeper.interpret_intent(state, char_id, "I try the locked door")
+
+    assert proposal.action_draft.action_type == ActionType.MOVE
+    assert proposal.attempts == 2
+    assert client.call_count == 2
+    assert client.last_messages is not None
+    assert "A world-state obstacle is not a reason to refuse" in client.last_messages[-1]
+
+
+@pytest.mark.asyncio
+async def test_interpret_intent_exhausts_retries_into_failed_attempt():
+    """Unusable Keeper output becomes a safe failed attempt after bounded retries."""
     state, room2_id = _make_state()
     char_id = list(state.characters.keys())[0]
 
@@ -368,9 +483,9 @@ async def test_interpret_intent_exhausts_retries():
     client = _FakeClient([bad_json, bad_json, bad_json])
     keeper = LLMKeeper(client=client, config=keeper_config(max_retries=3))
 
-    with pytest.raises((EngineError, RuntimeError)):
-        await keeper.interpret_intent(state, char_id, "I inspect the room")
+    proposal = await keeper.interpret_intent(state, char_id, "I inspect the room")
 
+    assert proposal.action_draft.action_type == ActionType.FAILED_ATTEMPT
     assert client.call_count == 3
 
 
@@ -429,8 +544,9 @@ async def test_keeper_rejects_hotel_actions_for_player_intent():
         client=_FakeClient(['{"action_type":"lock_door","target_id":"door","parameters":{}}'])
     )
 
-    with pytest.raises(EngineError):
-        await keeper.interpret_intent(state, char_id, "I wait")
+    proposal = await keeper.interpret_intent(state, char_id, "I wait")
+
+    assert proposal.action_draft.action_type == ActionType.FAILED_ATTEMPT
 
 
 @pytest.mark.asyncio

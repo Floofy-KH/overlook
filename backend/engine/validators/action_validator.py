@@ -18,6 +18,7 @@ from ..models import (
     PreconditionError,
     Prop,
     PropId,
+    PropType,
     RoomId,
     ValidatedCorruptEchoAction,
     ValidatedExamineAction,
@@ -48,6 +49,22 @@ from .preconditions import (
 )
 
 
+def is_world_precondition_failure(errors: list[EngineError]) -> bool:
+    """Return whether validation errors describe a blocked attempt, not bad references."""
+    invalid_reference_codes = {
+        "target_not_found",
+        "zone_not_found",
+        "invalid_target_room",
+        "invalid_current_room",
+        "prop_not_found",
+        "entry_not_found",
+    }
+    return bool(errors) and all(
+        isinstance(error, PreconditionError) and error.precondition not in invalid_reference_codes
+        for error in errors
+    )
+
+
 def validate_action(draft: ActionDraft, state: GameState) -> AnyValidatedAction | list[EngineError]:
     """
     Validate an action draft against current game state.
@@ -62,6 +79,10 @@ def validate_action(draft: ActionDraft, state: GameState) -> AnyValidatedAction 
     actor = state.get_character(draft.actor_id)
     if not actor:
         return [ValidationError(f"Actor {draft.actor_id} not found", "actor_id", draft.actor_id)]
+
+    # Gateway fallback represents an unresolvable proposal without changing state.
+    if draft.action_type == ActionType.FAILED_ATTEMPT:
+        return [ValidationError("Failed-attempt actions are gateway-only", "action_type")]
 
     # Dispatch to action-specific validator
     if draft.action_type == ActionType.MOVE:
@@ -432,8 +453,29 @@ def _validate_phone(
 
     # Check phone line status
     line_status = get_phone_line_status(state)
-    line_cut = not line_status["functional"]
-    system_functional = line_status["functional"]
+    actor_room = state.get_room(actor.location.room_id)
+    target_room = state.get_room(target.location.room_id)
+    actor_has_phone = bool(
+        actor_room
+        and any(
+            prop.prop_type == PropType.PHONE for prop in state.get_props_in_room(actor_room.room_id)
+        )
+    )
+    target_has_phone = bool(
+        target_room
+        and any(
+            prop.prop_type == PropType.PHONE
+            for prop in state.get_props_in_room(target_room.room_id)
+        )
+    )
+    failure_reason = None
+    if not line_status["functional"]:
+        failure_reason = "phone_lines_down"
+    elif not actor_has_phone:
+        failure_reason = "no_phone"
+    elif not target_has_phone:
+        failure_reason = "target_no_phone"
+    line_cut = failure_reason is not None
 
     return ValidatedPhoneAction(
         action_type=ActionType.PHONE,
@@ -443,8 +485,13 @@ def _validate_phone(
         parameters=draft.parameters,
         message=message,
         line_cut=line_cut,
-        system_functional=system_functional,
-        validation_notes=line_status["notes"],
+        failure_reason=failure_reason,
+        system_functional=line_status["functional"],
+        validation_notes=(
+            [*line_status["notes"], f"Call could not connect: {failure_reason}"]
+            if failure_reason
+            else line_status["notes"]
+        ),
         estimated_costs={"sanity": 0, "rift": 0},
     )
 

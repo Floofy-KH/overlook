@@ -519,6 +519,7 @@ def _apply_phone(
         target_id=action.target_id,
         message=action.message,
         line_cut=action.line_cut,
+        failure_reason=action.failure_reason,
         action_type="phone",
         elaboration=action.elaboration,
     )

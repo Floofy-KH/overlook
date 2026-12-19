@@ -295,8 +295,10 @@ def build_communication_log(
                     "degraded": comm_event.degraded,
                 }
             )
-        # Character received this
-        elif character.character_id in to_ids:
+        # Undelivered phone attempts are visible only to the sender.
+        elif character.character_id in to_ids and not (
+            comm_event.channel == "phone" and not comm_event.delivered
+        ):
             comm_log.append(
                 {
                     "direction": "received",

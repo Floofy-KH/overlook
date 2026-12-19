@@ -21,11 +21,12 @@ from backend.engine.models import (
     CharacterId,
     EngineError,
     GameState,
+    PreconditionError,
     ValidationError,
     new_trace_id,
 )
 from backend.engine.projections import CharacterProjection, build_projection
-from backend.engine.validators import validate_action
+from backend.engine.validators import is_world_precondition_failure, validate_action
 
 logger = logging.getLogger("nightshift.agents.keeper.llm_keeper")
 PLAYER_ACTION_TYPES = frozenset(
@@ -131,6 +132,9 @@ class LLMKeeper:
 
         last_error: EngineError | None = None
         last_result: LLMCallResult | None = None
+        last_text = ""
+        final_failure_reason = "I couldn't determine how to carry that out."
+        attempt = 0
         for attempt in range(1, self.config.max_retries + 1):
             logger.debug(
                 "keeper_call character=%s trace_id=%s attempt=%d",
@@ -162,6 +166,7 @@ class LLMKeeper:
                 max_continuations=self.config.max_continuations,
             )
             last_result = result
+            last_text = result_text
             logger.debug(
                 "keeper_response character=%s trace_id=%s attempt=%d model=%s "
                 "tokens=%d cost_usd=%.6f latency_ms=%.1f finish_reason=%s truncated=%s raw=%s",
@@ -180,11 +185,37 @@ class LLMKeeper:
                 last_error = ValidationError(
                     "Keeper response was truncated at the output-token limit", "truncated_response"
                 )
+                final_failure_reason = "I couldn't make out a clear action."
                 # Continuation is the recovery path for truncation; do not pay for
                 # regenerating the entire proposal when the bounded continuation failed.
                 break
             try:
                 parsed = self._parse_response(result_text, character_id)
+                if "refusal" in parsed:
+                    last_error = EngineError(parsed["refusal"], "intent_unrepresentable")
+                    final_failure_reason = self._player_failure_reason_from_text(parsed["refusal"])
+                    if attempt < self.config.max_retries:
+                        user_prompt = self._render_retry_prompt(
+                            projection,
+                            player_intent,
+                            "A world-state obstacle is not a reason to refuse. Propose the "
+                            "attempted action and let the engine decide whether it works. "
+                            "If the intent truly has no supported action, return JSON "
+                            'only with this shape: {"refusal":"brief explanation"}. '
+                            "Do not invent success.",
+                            result_text,
+                            attempt,
+                        )
+                        continue
+                    return self._failed_attempt_proposal(
+                        player_intent,
+                        character_id,
+                        trace_id,
+                        result,
+                        result_text,
+                        attempt,
+                        final_failure_reason,
+                    )
                 action_draft = parsed["action_draft"]
                 logger.debug(
                     "keeper_parsed character=%s action=%s",
@@ -193,11 +224,38 @@ class LLMKeeper:
                 )
                 validation = validate_action(action_draft, state)
                 if isinstance(validation, list):
+                    if is_world_precondition_failure(validation):
+                        logger.debug(
+                            "keeper_action_preconditions_failed character=%s errors=%s",
+                            character_id,
+                            self._format_error_feedback(validation),
+                        )
+                        self._call_count += 1
+                        return KeeperProposal(
+                            player_intent=player_intent,
+                            action_draft=action_draft,
+                            trace_id=trace_id,
+                            llm_result=result,
+                            raw_response=result_text,
+                            reasoning=parsed.get("reasoning"),
+                            attempts=attempt,
+                        )
                     last_error = (
                         validation[0]
                         if validation
                         else ValidationError("Unknown validation error", "unknown")
                     )
+                    final_failure_reason = self._player_failure_reason(validation)
+                    if attempt >= self.config.max_retries:
+                        return self._failed_attempt_proposal(
+                            player_intent,
+                            character_id,
+                            trace_id,
+                            result,
+                            result_text,
+                            attempt,
+                            final_failure_reason,
+                        )
                     logger.debug(
                         "keeper_validation_failed character=%s errors=%s",
                         character_id,
@@ -238,7 +296,15 @@ class LLMKeeper:
                     continue
 
         if last_result is not None:
-            self._call_count += 1
+            return self._failed_attempt_proposal(
+                player_intent,
+                character_id,
+                trace_id,
+                last_result,
+                last_text,
+                attempt,
+                final_failure_reason,
+            )
         raise last_error or ValidationError(
             "Keeper could not interpret the player intent after bounded retries",
             "exhausted_retries",
@@ -262,11 +328,39 @@ class LLMKeeper:
             return_exceptions=True,
         )
         proposals: dict[CharacterId, KeeperProposal] = {}
-        for character_id, result in zip(player_intents, results, strict=True):
-            if isinstance(result, BaseException):
-                logger.error("Keeper failed to interpret intent for %s: %s", character_id, result)
-            else:
+        for (character_id, intent), result in zip(player_intents.items(), results, strict=True):
+            if isinstance(result, KeeperProposal):
                 proposals[character_id] = result
+                continue
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, Exception):
+                logger.error(
+                    "Keeper failed to interpret intent for %s; recording a failed attempt",
+                    character_id,
+                    exc_info=(type(result), result, result.__traceback__),
+                )
+                proposals[character_id] = self._failed_attempt_proposal(
+                    intent,
+                    character_id,
+                    trace_id,
+                    LLMCallResult(
+                        content="",
+                        model=self.config.model,
+                        trace_id=trace_id,
+                        prompt_tokens=0,
+                        completion_tokens=0,
+                        total_tokens=0,
+                        cost_usd=0,
+                        latency_ms=0,
+                        attempts=0,
+                    ),
+                    "",
+                    0,
+                    "I couldn't determine how to carry that out.",
+                )
+            else:
+                raise result
         return proposals
 
     @staticmethod
@@ -454,12 +548,18 @@ class LLMKeeper:
             "keep the description spare rather than inventing details."
         )
         logger.debug("keeper_scene_request trace_id=%s user_prompt=%s", trace_id, user)
-        return await self._complete_presentation(
+        description = await self._complete_presentation(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             trace_id,
             max_tokens=180,
             output_cap=360,
         )
+        if any(marker in description for marker in "{}[]"):
+            logger.warning(
+                "Keeper scene description rejected as structured output trace_id=%s", trace_id
+            )
+            return ""
+        return description
 
     async def describe_outcome(
         self,
@@ -530,8 +630,13 @@ class LLMKeeper:
             "only to translate the player's stated intent into exactly one structured "
             "engine action. Do not choose a different action, add objectives, or "
             "advance the character beyond what the player asked. If the request is "
-            "ambiguous, choose the narrowest reasonable interpretation. If it cannot "
-            "be represented safely, return an invalid proposal and explain why.\n\n"
+            "ambiguous, choose the narrowest reasonable interpretation. If no allowed "
+            "action can faithfully represent the intent, do not invent an action or use "
+            "an unsupported action type. Do not refuse because the action seems "
+            "impossible in the current world; missing equipment, distance, locked routes, "
+            "and unavailable targets are resolved by the engine after you propose the "
+            "attempt. Only if the intent cannot be mapped to any allowed action, return "
+            'JSON only with this shape: {"refusal":"brief explanation"}.\n\n'
             "The projection is sanitized context: only the listed locations, visible "
             "entities, and known facts may be used. Do not reveal hidden truth. The "
             "engine—not you—decides success and applies consequences. Do not narrate "
@@ -539,7 +644,8 @@ class LLMKeeper:
             "Allowed player actions: move, examine, read_journal, talk, shout, phone, "
             "intercom, share, use. For actions without a target, use target_id null. "
             "Set required action parameters such as a communication message or use-item "
-            "only from the player's stated intent. Output JSON only with this shape:\n"
+            "only from the player's stated intent. For an action, output JSON only with "
+            "this shape:\n"
             '{"action_type":"...","target_id":"... or null",'
             '"elaboration":"brief action detail","parameters":{},"reasoning":"optional"}\n'
             "Do not include actor_id; code assigns the acting character. Use IDs exactly "
@@ -607,6 +713,10 @@ class LLMKeeper:
             raise ValidationError("Keeper response did not contain a JSON object", "parse_error")
         try:
             data = json.loads(text[start : end + 1])
+            if isinstance(data, dict) and isinstance(data.get("refusal"), str):
+                refusal = data["refusal"].strip()
+                if refusal:
+                    return {"refusal": refusal}
             action_type = ActionType(data["action_type"])
             if action_type not in PLAYER_ACTION_TYPES:
                 raise ValueError(f"Action type {action_type} is not available to players")
@@ -624,6 +734,51 @@ class LLMKeeper:
     @staticmethod
     def _format_error_feedback(errors: list[EngineError]) -> str:
         return "\n".join(f"- {err.code}: {err.message}" for err in errors)
+
+    @staticmethod
+    def _player_failure_reason(errors: list[EngineError]) -> str:
+        preconditions = [
+            error.precondition for error in errors if isinstance(error, PreconditionError)
+        ]
+        reason = ",".join(preconditions)
+        return reason or "the action could not be interpreted"
+
+    @staticmethod
+    def _player_failure_reason_from_text(text: str) -> str:
+        lower_text = text.lower()
+        if "phone" in lower_text or "call" in lower_text:
+            return "the call cannot connect from here"
+        if "locked" in lower_text:
+            return "the way is locked"
+        if "dark" in lower_text:
+            return "it is too dark to do that without a light"
+        return "the attempt could not be represented"
+
+    def _failed_attempt_proposal(
+        self,
+        player_intent: str,
+        character_id: CharacterId,
+        trace_id: str,
+        result: LLMCallResult,
+        raw_response: str,
+        attempts: int,
+        failure_reason: str,
+    ) -> KeeperProposal:
+        self._call_count += 1
+        draft = ActionDraft(
+            action_type=ActionType.FAILED_ATTEMPT,
+            actor_id=character_id,
+            elaboration=player_intent[:300],
+            parameters={"failure_reason": failure_reason},
+        )
+        return KeeperProposal(
+            player_intent=player_intent,
+            action_draft=draft,
+            trace_id=trace_id,
+            llm_result=result,
+            raw_response=raw_response,
+            attempts=attempts,
+        )
 
     @property
     def stats(self) -> dict[str, Any]:

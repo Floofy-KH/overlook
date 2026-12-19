@@ -94,6 +94,9 @@ class ActionType(StrEnum):
     # Interaction
     USE = "use"
 
+    # Gateway fallback when the Keeper cannot map a request to a player action
+    FAILED_ATTEMPT = "failed_attempt"
+
     # Hotel actions (performed by hotel actor)
     WHISPER = "whisper"
     SHOW_THING = "show_thing"
@@ -330,6 +333,7 @@ class ValidatedPhoneAction(ValidatedAction):
     target_id: CharacterId = Field()
     message: str
     line_cut: bool = False
+    failure_reason: str | None = None
     system_functional: bool = True
 
 

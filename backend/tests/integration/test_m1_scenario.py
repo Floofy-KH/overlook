@@ -891,40 +891,6 @@ async def test_m1_async_scenario_retry_privacy_sharing_and_full_replay(tmp_path)
     narrator = Narrator(client=client)
     round_loop = RoundLoop(session_store=session_store, keeper=keeper, narrator=narrator)
 
-    failure_client = _ScenarioRoundClient(exhaust_retries=True)
-    failure_loop = RoundLoop(
-        session_store=session_store,
-        keeper=LLMKeeper(client=failure_client),
-        narrator=Narrator(client=failure_client),
-    )
-    before_failure = session_store.load_game_state(session_id)
-    assert before_failure is not None
-    before_failure_dump = before_failure.model_dump(mode="json")
-    before_failure_events = event_store.load_all_events(session_id)
-    failed = await failure_loop.run_round_async(
-        session_id,
-        player_intents={alex_id: "Examine the guest ledger and note the repeating names."},
-    )
-    assert not failed.success
-    assert failed.events_generated == 0
-    assert failed.narration is None
-    failed_state_after = session_store.load_game_state(session_id)
-    assert failed_state_after is not None
-    assert failed_state_after.model_dump(mode="json") == before_failure_dump
-    assert event_store.load_all_events(session_id) == before_failure_events
-    failed_proposals = [
-        messages
-        for _, messages in failure_client.calls
-        if "translate the player's stated intent into exactly one structured"
-        in messages[0]["content"]
-    ]
-    assert len(failed_proposals) == 3
-    assert all(
-        "Validation feedback: - VALIDATION_ERROR: Examinable target not_a_scenario_target not found"
-        in messages[-1]["content"]
-        for messages in failed_proposals[1:]
-    )
-
     def assert_round_advanced(result: Any, expected_round: int) -> NarrationPayload:
         assert result.success, result.errors
         assert result.round_number == expected_round

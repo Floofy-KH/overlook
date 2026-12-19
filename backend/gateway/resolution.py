@@ -8,9 +8,15 @@ from __future__ import annotations
 
 from ..engine.apply import apply_action
 from ..engine.events import fold_events
-from ..engine.models import ActionDraft, ActionType, CharacterId, GameState, ValidatedAction
-from ..engine.models.actions import AnyValidatedAction
-from ..engine.validators import validate_action
+from ..engine.models import (
+    ActionDraft,
+    ActionType,
+    CharacterId,
+    GameState,
+    ValidatedAction,
+)
+from ..engine.models.actions import AnyValidatedAction, PreconditionError
+from ..engine.validators import is_world_precondition_failure, validate_action
 
 # Action priority for simultaneous resolution
 # Lower number = higher priority (resolves first)
@@ -64,10 +70,35 @@ def resolve_intents(
     )
 
     for _, draft in ordered_intents:
+        if draft.action_type == ActionType.FAILED_ATTEMPT:
+            reason = str(draft.parameters.get("failure_reason", "the attempt could not succeed"))
+            failed_event = _create_validation_error_event(
+                working_state, draft, reason, "keeper_unavailable"
+            )
+            all_events.append(failed_event)
+            working_state = fold_events((failed_event,), working_state)
+            continue
+
         result = validate_action(draft, working_state)
         if isinstance(result, list):
+            # State-dependent preconditions are failed attempts, not malformed
+            # proposals. Keep a deterministic event for narration and replay.
+            if is_world_precondition_failure(result):
+                error_event = _create_validation_error_event(
+                    working_state,
+                    draft,
+                    "; ".join(error.message for error in result),
+                    ",".join(
+                        error.precondition
+                        for error in result
+                        if isinstance(error, PreconditionError)
+                    ),
+                )
+                all_events.append(error_event)
+                working_state = fold_events((error_event,), working_state)
+                continue
             for error in result:
-                error_event = _create_validation_error_event(working_state, draft, error)
+                error_event = _create_validation_error_event(working_state, draft, error.message)
                 all_events.append(error_event)
                 working_state = fold_events((error_event,), working_state)
             continue
@@ -87,7 +118,12 @@ def resolve_intents(
     return all_events
 
 
-def _create_validation_error_event(state: GameState, draft: ActionDraft, error: Exception):
+def _create_validation_error_event(
+    state: GameState,
+    draft: ActionDraft,
+    error_message: str,
+    failure_code: str | None = None,
+):
     """Create an event for a validation error."""
     from ..engine.models.events import ActionEvent
     from ..engine.models.ids import new_trace_id
@@ -101,7 +137,8 @@ def _create_validation_error_event(state: GameState, draft: ActionDraft, error: 
         target_id=draft.target_id,
         elaboration=draft.elaboration,
         success=False,
-        error_message=str(error),
+        error_message=error_message,
+        failure_code=failure_code,
     )
 
 

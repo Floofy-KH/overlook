@@ -174,6 +174,7 @@ class RoundLoop:
                     for e in intent_events
                     if e.event_type.value
                     in (
+                        "action",
                         "move",
                         "examine",
                         "talk",
@@ -329,6 +330,7 @@ class RoundLoop:
                     for e in intent_events
                     if e.event_type.value
                     in (
+                        "action",
                         "move",
                         "examine",
                         "talk",
